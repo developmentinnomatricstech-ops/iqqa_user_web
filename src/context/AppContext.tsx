@@ -4,6 +4,7 @@ import React, {
   useContext,
   useEffect,
   useMemo,
+  useRef,
   useState,
 } from 'react';
 import { DEFAULT_ADDRESSES, FREE_DELIVERY_CONFIG } from '../data/catalog';
@@ -89,6 +90,7 @@ interface AppContextValue {
   isBackendAuth: boolean;
   authReady: boolean;
   catalogLoading: boolean;
+  catalogError: string | null;
   catalogRequiresAuth: boolean;
   catalogServiceable: boolean | null;
   categories: CategoryModel[];
@@ -189,11 +191,17 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const [authReady, setAuthReady] = useState(false);
 
   const [catalogLoading, setCatalogLoading] = useState(false);
+  const [catalogError, setCatalogError] = useState<string | null>(null);
   const [catalogRequiresAuth, setCatalogRequiresAuth] = useState(false);
   const [catalogServiceable, setCatalogServiceable] = useState<boolean | null>(null);
   const [categories, setCategories] = useState<CategoryModel[]>([]);
   const [categorySections, setCategorySections] = useState<CategorySectionModel[]>([]);
   const [products, setProducts] = useState<Product[]>([]);
+
+  // Guards prevent slow mount refresh()/catalog calls from overwriting a newer login/logout
+  const authEpochRef = useRef(0);
+  const catalogReqSeqRef = useRef(0);
+  const redirectExchangeDoneRef = useRef(false);
 
   // Purge any old non-UUID demo/preview items from localStorage so live checkout never breaks
   const [cart, setCart] = useState<CartItem[]>(() => {
@@ -277,7 +285,10 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const loadLiveCatalog = useCallback(
     async (coords?: { latitude: number; longitude: number }, useAuth = isBackendAuth) => {
       const loc = coords ?? activeCoords;
+      const reqId = ++catalogReqSeqRef.current;
+      const startAuthEpoch = authEpochRef.current;
       setCatalogLoading(true);
+      setCatalogError(null);
       try {
         const [taxRes, firstPage] = await Promise.all([
           iqqaApi.getTaxonomy(useAuth),
@@ -291,10 +302,17 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
             useAuth,
           ),
         ]);
+        // Discard stale response if another request or auth change happened meanwhile
+        if (reqId !== catalogReqSeqRef.current || startAuthEpoch !== authEpochRef.current) {
+          return;
+        }
         const mappedTax = mapTaxonomy(taxRes.data);
-        const listings = [...firstPage.data];
+        const listings = Array.isArray(firstPage.data) ? [...firstPage.data] : [];
 
-        const totalPages = Math.min(4, Math.ceil(firstPage.meta.total / firstPage.meta.pageSize));
+        const totalPages = Math.min(
+          4,
+          Math.ceil((firstPage.meta?.total ?? listings.length) / (firstPage.meta?.pageSize || 20)),
+        );
         if (totalPages > 1) {
           const extra = await Promise.all(
             Array.from({ length: totalPages - 1 }, (_, i) =>
@@ -309,17 +327,24 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
               ),
             ),
           );
+          if (reqId !== catalogReqSeqRef.current || startAuthEpoch !== authEpochRef.current) {
+            return;
+          }
           for (const pageRes of extra) {
-            listings.push(...pageRes.data);
+            if (Array.isArray(pageRes.data)) listings.push(...pageRes.data);
           }
         }
 
         setCategorySections(mappedTax.sections);
         setCategories(mappedTax.categories);
         setProducts(listings.map(mapListingToProduct));
-        setCatalogServiceable(firstPage.meta.serviceable);
+        setCatalogServiceable(firstPage.meta?.serviceable ?? null);
         setCatalogRequiresAuth(false);
+        setCatalogError(null);
       } catch (err) {
+        if (reqId !== catalogReqSeqRef.current || startAuthEpoch !== authEpochRef.current) {
+          return;
+        }
         if (err instanceof ApiError && err.status === 401) {
           setCatalogRequiresAuth(true);
           if (useAuth) {
@@ -327,16 +352,28 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
             setAccessToken(null);
             setUser(DEFAULT_USER);
             setOrders([]);
+            showToast('Your session expired. Please sign in again.');
           }
           setCategories([]);
           setCategorySections([]);
           setProducts([]);
+        } else {
+          const msg =
+            err instanceof Error && err.message
+              ? err.message
+              : 'Could not load store catalog. Please try again.';
+          setCatalogError(msg);
+          if (useAuth) {
+            showToast(msg);
+          }
         }
       } finally {
-        setCatalogLoading(false);
+        if (reqId === catalogReqSeqRef.current) {
+          setCatalogLoading(false);
+        }
       }
     },
-    [activeCoords, isBackendAuth],
+    [activeCoords, isBackendAuth, showToast],
   );
 
   const refreshOrders = useCallback(async () => {
@@ -372,16 +409,19 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
   // Restore web session via HttpOnly refresh cookie on initial load,
   // and complete any pending Google redirect sign-in first.
-  // If signed out, still attempt public catalog read so products appear if backend allows it.
+  // Guard with authEpochRef so a slow mount refresh never wipes out a fresh login.
   useEffect(() => {
     let cancelled = false;
+    const mountEpoch = authEpochRef.current;
     (async () => {
       try {
         try {
           const redirectRes = await consumeGoogleRedirectResult();
-          if (redirectRes && redirectRes.idToken && !cancelled) {
+          if (redirectRes && redirectRes.idToken && !redirectExchangeDoneRef.current) {
+            redirectExchangeDoneRef.current = true;
             const session = await iqqaApi.googleSignIn(redirectRes.idToken);
-            if (cancelled) return;
+            if (authEpochRef.current !== mountEpoch) return;
+            authEpochRef.current += 1;
             const u = session.user;
             setUser({
               id: u.id,
@@ -391,6 +431,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
               isGuest: false,
             });
             setIsBackendAuth(true);
+            setCatalogRequiresAuth(false);
             setAuthModalOpen(false);
             openAddressModal(true);
             const firstName = u.name.split(' ')[0] || 'there';
@@ -399,7 +440,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
             return;
           }
         } catch (redirectErr) {
-          if (!cancelled) {
+          if (!cancelled && authEpochRef.current === mountEpoch) {
             if (
               redirectErr instanceof ApiError &&
               redirectErr.status === 409 &&
@@ -417,18 +458,17 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         }
 
         const refreshed = await iqqaApi.refresh();
-        if (!refreshed || cancelled) {
-          if (!cancelled) {
-            setIsBackendAuth(false);
-            setUser(DEFAULT_USER);
-            await loadLiveCatalog(activeCoords, false);
-            setAuthReady(true);
-          }
+        if (cancelled || authEpochRef.current !== mountEpoch) return;
+        if (!refreshed) {
+          setIsBackendAuth(false);
+          setUser(DEFAULT_USER);
+          await loadLiveCatalog(activeCoords, false);
           return;
         }
         const profileRes = await iqqaApi.me();
-        if (cancelled) return;
+        if (cancelled || authEpochRef.current !== mountEpoch) return;
         const p = profileRes.data;
+        authEpochRef.current += 1;
         setUser({
           id: p.id,
           name: p.name,
@@ -437,9 +477,10 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           isGuest: false,
         });
         setIsBackendAuth(true);
+        setCatalogRequiresAuth(false);
         await bootstrapBackendData();
       } catch {
-        if (!cancelled) {
+        if (!cancelled && authEpochRef.current === mountEpoch) {
           setAccessToken(null);
           setIsBackendAuth(false);
           setUser(DEFAULT_USER);
@@ -462,7 +503,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     if (!isBackendAuth && catalogRequiresAuth) return;
     void loadLiveCatalog(activeCoords, isBackendAuth);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [activeCoords.latitude, activeCoords.longitude, isBackendAuth, authReady]);
+  }, [activeCoords.latitude, activeCoords.longitude, authReady]);
 
   const totalItemCount = useMemo(
     () => cart.reduce((sum, item) => sum + item.quantity, 0),
@@ -763,6 +804,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     }
     try {
       const session = await iqqaApi.login(identifier, password);
+      authEpochRef.current += 1;
       const u = session.user;
       const savedCount = cart.reduce((sum, item) => sum + item.quantity, 0);
       setUser({
@@ -773,6 +815,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         isGuest: false,
       });
       setIsBackendAuth(true);
+      setCatalogRequiresAuth(false);
       setAuthModalOpen(false);
       openAddressModal(true);
       showToast(
@@ -823,6 +866,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         phone: phone || undefined,
         password,
       });
+      authEpochRef.current += 1;
       const u = session.user;
       setUser({
         id: u.id,
@@ -832,6 +876,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         isGuest: false,
       });
       setIsBackendAuth(true);
+      setCatalogRequiresAuth(false);
       setAuthModalOpen(false);
       openAddressModal(true);
       showToast(`Account created! Please mark your delivery location.`);
@@ -861,6 +906,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       }
 
       const session = await iqqaApi.googleSignIn(idToken, opts?.password);
+      authEpochRef.current += 1;
       const u = session.user;
       const savedCount = cart.reduce((sum, item) => sum + item.quantity, 0);
       setUser({
@@ -871,6 +917,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         isGuest: false,
       });
       setIsBackendAuth(true);
+      setCatalogRequiresAuth(false);
       setAuthModalOpen(false);
       openAddressModal(true);
 
@@ -986,12 +1033,14 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         // Proceed with local sign-out even if server logout fails
       }
     }
+    authEpochRef.current += 1;
     await signOutFirebase();
     setAccessToken(null);
     setIsBackendAuth(false);
     setOrders([]);
     setContinueToCheckoutAfterAuth(false);
     setCatalogServiceable(null);
+    setCatalogError(null);
     setUser(DEFAULT_USER);
     void loadLiveCatalog(activeCoords, false);
     showToast('Signed out');
@@ -1022,6 +1071,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         isBackendAuth,
         authReady,
         catalogLoading,
+        catalogError,
         catalogRequiresAuth,
         catalogServiceable,
         categories,

@@ -11,10 +11,12 @@ export const HomePage: React.FC = () => {
     categories,
     products,
     catalogLoading,
+    catalogError,
     catalogRequiresAuth,
     catalogServiceable,
     isBackendAuth,
     openAuthModal,
+    refreshCatalog,
   } = useApp();
 
   const canBrowse = isBackendAuth || !catalogRequiresAuth;
@@ -131,6 +133,29 @@ export const HomePage: React.FC = () => {
         </section>
       ) : (
         <>
+          {catalogError && (
+            <div
+              className="form-error"
+              style={{
+                marginTop: 18,
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'space-between',
+                gap: 12,
+                flexWrap: 'wrap',
+              }}
+            >
+              <span>{catalogError}</span>
+              <button
+                type="button"
+                className="btn btn-outline btn-sm"
+                onClick={() => void refreshCatalog()}
+              >
+                Retry
+              </button>
+            </div>
+          )}
+
           {catalogServiceable === false && (
             <div className="form-error" style={{ marginTop: 18 }}>
               No open stores currently cover your selected delivery location. Try changing your address.

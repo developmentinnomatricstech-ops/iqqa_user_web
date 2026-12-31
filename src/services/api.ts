@@ -71,14 +71,20 @@ export class ApiError extends Error {
 
 // In-memory JWT storage (per security guidance in API audit)
 let accessToken: string | null = null;
+let tokenEpoch = 0;
 let refreshInFlight: Promise<boolean> | null = null;
 
 export function setAccessToken(token: string | null): void {
   accessToken = token;
+  tokenEpoch += 1;
 }
 
 export function getAccessToken(): string | null {
   return accessToken;
+}
+
+export function getTokenEpoch(): number {
+  return tokenEpoch;
 }
 
 async function parseJsonSafe(res: Response): Promise<unknown> {
@@ -117,6 +123,7 @@ function buildUrl(path: string, query?: RequestOptions['query']): string {
 async function doRefresh(): Promise<boolean> {
   if (refreshInFlight) return refreshInFlight;
 
+  const startEpoch = tokenEpoch;
   refreshInFlight = (async () => {
     try {
       const res = await fetch(buildUrl('/auth/refresh'), {
@@ -126,15 +133,22 @@ async function doRefresh(): Promise<boolean> {
         body: JSON.stringify({ role: 'CUSTOMER', client: 'web' }),
       });
       if (!res.ok) {
-        accessToken = null;
+        // Never wipe a newer token acquired via login/register while refresh was in flight
+        if (tokenEpoch === startEpoch) {
+          accessToken = null;
+        }
         return false;
       }
       const payload = (await parseJsonSafe(res)) as {
         data?: { accessToken?: string };
       } | null;
       const nextToken = payload?.data?.accessToken ?? null;
-      accessToken = nextToken;
-      return Boolean(nextToken);
+      // Only apply refreshed token if no newer login/logout happened mid-flight
+      if (tokenEpoch === startEpoch) {
+        accessToken = nextToken;
+        return Boolean(nextToken);
+      }
+      return Boolean(accessToken);
     } catch {
       return false;
     } finally {
@@ -179,9 +193,12 @@ export async function apiRequest<T>(
   }
 
   if (res.status === 401 && auth && retryOn401) {
+    const startEpoch = tokenEpoch;
     const refreshed = await doRefresh();
-    if (refreshed) {
-      return apiRequest<T>(path, { ...options, retryOn401: false });
+    if (refreshed || tokenEpoch !== startEpoch) {
+      if (accessToken) {
+        return apiRequest<T>(path, { ...options, retryOn401: false });
+      }
     }
   }
 
@@ -682,27 +699,31 @@ export function mapTaxonomy(raw: BackendTaxonomyResponse['data']): {
   sections: CategorySectionModel[];
   categories: CategoryModel[];
 } {
-  const sections: CategorySectionModel[] = [...raw.groups]
-    .sort((a, b) => a.sortOrder - b.sortOrder)
+  const groups = Array.isArray(raw?.groups) ? raw.groups : [];
+  const rawCategories = Array.isArray(raw?.categories) ? raw.categories : [];
+  const rawSubcategories = Array.isArray(raw?.subcategories) ? raw.subcategories : [];
+
+  const sections: CategorySectionModel[] = [...groups]
+    .sort((a, b) => (a.sortOrder ?? 0) - (b.sortOrder ?? 0))
     .map((g) => ({
       id: g.id,
       name: g.name,
-      sortOrder: g.sortOrder,
+      sortOrder: g.sortOrder ?? 0,
       isActive: true,
     }));
 
-  const categories: CategoryModel[] = [...raw.categories]
-    .sort((a, b) => a.sortOrder - b.sortOrder)
+  const categories: CategoryModel[] = [...rawCategories]
+    .sort((a, b) => (a.sortOrder ?? 0) - (b.sortOrder ?? 0))
     .map((c) => {
-      const subs = raw.subcategories
+      const subs = rawSubcategories
         .filter((s) => s.parentId === c.id)
-        .sort((a, b) => a.sortOrder - b.sortOrder)
+        .sort((a, b) => (a.sortOrder ?? 0) - (b.sortOrder ?? 0))
         .map((s) => ({
           id: s.id,
           categoryId: c.id,
           name: s.name,
           imageUrl: s.imageUrl || FALLBACK_IMAGE,
-          sortOrder: s.sortOrder,
+          sortOrder: s.sortOrder ?? 0,
           isActive: true,
         }));
       return {
@@ -710,7 +731,7 @@ export function mapTaxonomy(raw: BackendTaxonomyResponse['data']): {
         name: c.name,
         imageUrl: c.imageUrl || FALLBACK_IMAGE,
         sectionId: c.parentId,
-        sortOrder: c.sortOrder,
+        sortOrder: c.sortOrder ?? 0,
         isActive: true,
         subcategories: subs,
       };
@@ -720,13 +741,14 @@ export function mapTaxonomy(raw: BackendTaxonomyResponse['data']): {
 }
 
 export function mapListingToProduct(item: BackendListing): Product {
-  const variants = item.variants.map((v) => ({
+  const rawVariants = Array.isArray(item.variants) ? item.variants : [];
+  const variants = rawVariants.map((v) => ({
     id: v.id,
     label: v.label,
-    quantity: v.quantity,
-    price: paiseToRupees(v.pricePaise),
-    mrp: paiseToRupees(v.mrpPaise),
-    inStock: v.quantity > 0,
+    quantity: v.quantity ?? 0,
+    price: paiseToRupees(v.pricePaise ?? 0),
+    mrp: paiseToRupees(v.mrpPaise ?? 0),
+    inStock: (v.quantity ?? 0) > 0,
   }));
   const first = variants[0] ?? {
     id: item.id,
