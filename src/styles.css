@@ -3300,3 +3300,119 @@ img {
     grid-template-columns: minmax(0, 1fr);
   }
 }
+
+/* Search Bar Voice Mic Button & Status */
+.search-bar-divider {
+  width: 1px;
+  height: 18px;
+  background: var(--card-border);
+  flex-shrink: 0;
+}
+
+.search-mic-btn {
+  width: 30px;
+  height: 30px;
+  border-radius: 999px;
+  border: none;
+  background: transparent;
+  color: #0a0a0a;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  flex-shrink: 0;
+  margin-left: auto;
+  transition: background 0.15s ease, color 0.15s ease, transform 0.12s ease;
+}
+
+.search-mic-btn:hover {
+  background: rgba(10, 10, 10, 0.08);
+}
+
+.search-mic-btn.listening {
+  background: #0a0a0a;
+  color: #ffffff;
+  animation: voicePulse 1.3s ease-in-out infinite;
+}
+
+.search-box.listening {
+  border-color: #0a0a0a;
+  box-shadow: 0 0 0 3px rgba(10, 10, 10, 0.08);
+}
+
+@keyframes voicePulse {
+  0%, 100% {
+    box-shadow: 0 0 0 0 rgba(10, 10, 10, 0.35);
+  }
+  50% {
+    box-shadow: 0 0 0 7px rgba(10, 10, 10, 0);
+  }
+}
+
+.voice-status-bar {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  padding: 9px 14px;
+  margin-bottom: 18px;
+  border-radius: 12px;
+  background: #0a0a0a;
+  color: #ffffff;
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.voice-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 999px;
+  background: #ffffff;
+  flex-shrink: 0;
+  animation: voiceDotBlink 1s ease-in-out infinite;
+}
+
+@keyframes voiceDotBlink {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0.3; }
+}
+
+.voice-stop-btn {
+  margin-left: auto;
+  padding: 4px 11px;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 255, 255, 0.35);
+  background: transparent;
+  color: #ffffff;
+  font-size: 12px;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.voice-stop-btn:hover {
+  background: rgba(255, 255, 255, 0.14);
+}
+
+.voice-error-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 9px 14px;
+  margin-bottom: 18px;
+  border-radius: 12px;
+  border: 1px solid #fecaca;
+  background: #fef2f2;
+  color: #b91c1c;
+  font-size: 12.5px;
+  font-weight: 600;
+}
+
+.voice-dismiss-btn {
+  border: none;
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
+  display: inline-flex;
+  padding: 2px;
+  flex-shrink: 0;
+}

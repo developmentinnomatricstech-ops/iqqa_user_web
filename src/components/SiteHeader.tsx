@@ -3,6 +3,7 @@ import { Link, useLocation, useNavigate } from 'react-router-dom';
 import {
   ChevronDown,
   Grid,
+  Mic,
   ReceiptText,
   Search,
   ShoppingCart,
@@ -85,21 +86,35 @@ export const SiteHeader: React.FC<SiteHeaderProps> = ({ onOpenCartDrawer }) => {
             </span>
           </button>
 
-          {/* Desktop Search Bar */}
-          <div className="header-search-desktop">
-            <div
-              className="search-box"
-              role="button"
-              tabIndex={0}
-              onClick={() => navigate('/search')}
-              onKeyDown={(e) => e.key === 'Enter' && navigate('/search')}
-            >
-              <Search size={18} color="#1c1c1c" />
-              <span className="search-placeholder">
-                Search {SEARCH_HINTS[hintIdx]}
-              </span>
+          {/* Desktop Search Bar (hidden on /search to avoid duplicate search bar) */}
+          {location.pathname !== '/search' && (
+            <div className="header-search-desktop">
+              <div
+                className="search-box"
+                role="button"
+                tabIndex={0}
+                onClick={() => navigate('/search')}
+                onKeyDown={(e) => e.key === 'Enter' && navigate('/search')}
+              >
+                <Search size={18} color="#1c1c1c" />
+                <span className="search-placeholder">
+                  Search {SEARCH_HINTS[hintIdx]}
+                </span>
+                <button
+                  type="button"
+                  className="search-mic-btn"
+                  aria-label="Voice search"
+                  title="Search by voice"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    navigate('/search?voice=1');
+                  }}
+                >
+                  <Mic size={16} />
+                </button>
+              </div>
             </div>
-          </div>
+          )}
 
           <div className="header-actions">
             <Link
@@ -167,6 +182,18 @@ export const SiteHeader: React.FC<SiteHeaderProps> = ({ onOpenCartDrawer }) => {
               <span className="search-placeholder">
                 Search {SEARCH_HINTS[hintIdx]}
               </span>
+              <button
+                type="button"
+                className="search-mic-btn"
+                aria-label="Voice search"
+                title="Search by voice"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  navigate('/search?voice=1');
+                }}
+              >
+                <Mic size={16} />
+              </button>
             </div>
           </div>
         )}
