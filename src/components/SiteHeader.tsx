@@ -74,7 +74,7 @@ export const SiteHeader: React.FC<SiteHeaderProps> = ({ onOpenCartDrawer }) => {
             className="address-trigger"
             onClick={() => setAddressModalOpen(true)}
           >
-            <span className="address-eta-title">Delivery in 10 minutes</span>
+            <span className="address-eta-title">Quick Delivery</span>
             <span className="address-short-row">
               <span className="address-short-text">
                 {selectedAddress

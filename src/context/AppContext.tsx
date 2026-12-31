@@ -205,6 +205,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const authEpochRef = useRef(0);
   const catalogReqSeqRef = useRef(0);
   const redirectExchangeDoneRef = useRef(false);
+  const prevCoordsRef = useRef<string | null>(null);
 
   // Purge any old non-UUID demo/preview items from localStorage so live checkout never breaks
   const [cart, setCart] = useState<CartItem[]>(() => {
@@ -501,9 +502,16 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  // Re-fetch live catalog whenever delivery coordinates change
+  // Re-fetch live catalog only when delivery coordinates actually change
+  // (avoids duplicate startup requests against the 120 req/min/IP public rate limit)
   useEffect(() => {
-    if (!authReady) return;
+    const coordsKey = `${activeCoords.latitude.toFixed(6)},${activeCoords.longitude.toFixed(6)}`;
+    if (!authReady) {
+      prevCoordsRef.current = coordsKey;
+      return;
+    }
+    if (prevCoordsRef.current === coordsKey) return;
+    prevCoordsRef.current = coordsKey;
     if (!isBackendAuth && catalogRequiresAuth) return;
     void loadLiveCatalog(activeCoords, isBackendAuth);
     // eslint-disable-next-line react-hooks/exhaustive-deps

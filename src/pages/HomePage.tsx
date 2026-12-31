@@ -39,7 +39,7 @@ export const HomePage: React.FC = () => {
         }
       >
         <div className="blinkit-hero-content">
-          <span className="hero-tag">Delivery in 10 minutes</span>
+          <span className="hero-tag">Quick Delivery</span>
           <h1 className="hero-title">Stock up on daily essentials</h1>
           <p className="hero-sub">
             Get farm-fresh fruits, vegetables, dairy, snacks &amp; home care delivered super fast with IQQA.
