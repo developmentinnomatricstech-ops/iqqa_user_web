@@ -893,6 +893,13 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
             'Firebase Authentication is not set up for this project yet. Open Firebase Console → Authentication → Get started.',
         };
       }
+      if (fbCode === 'auth/missing-config') {
+        return {
+          ok: false,
+          message:
+            'Google Sign-In configuration is missing. Add VITE_FIREBASE_* environment variables in Vercel (or local .env) and redeploy.',
+        };
+      }
       if (fbCode === 'auth/invalid-api-key') {
         return {
           ok: false,
