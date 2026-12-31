@@ -27,6 +27,7 @@ import {
   mapTaxonomy,
   setAccessToken,
 } from '../services/api';
+import { signInWithGooglePopup, signOutFirebase } from '../services/firebase';
 
 const STORAGE_KEYS = {
   cart: 'iqqa_web_cart',
@@ -99,6 +100,17 @@ interface AppContextValue {
     identifier: string,
     password: string,
   ) => Promise<{ ok: boolean; message: string }>;
+  loginWithGoogle: (opts?: {
+    idToken?: string;
+    password?: string;
+  }) => Promise<{
+    ok: boolean;
+    message: string;
+    cancelled?: boolean;
+    linkRequired?: boolean;
+    idToken?: string;
+    email?: string;
+  }>;
   registerAccount: (input: RegisterInput) => Promise<{ ok: boolean; message: string }>;
   logoutDemo: () => Promise<void>;
 
@@ -790,6 +802,89 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     }
   };
 
+  const loginWithGoogle = async (opts?: { idToken?: string; password?: string }) => {
+    let idToken = opts?.idToken || '';
+    let googleEmail = '';
+
+    try {
+      if (!idToken) {
+        const googleRes = await signInWithGooglePopup();
+        idToken = googleRes.idToken;
+        googleEmail = googleRes.email;
+      }
+
+      const session = await iqqaApi.googleSignIn(idToken, opts?.password);
+      const u = session.user;
+      const savedCount = cart.reduce((sum, item) => sum + item.quantity, 0);
+      setUser({
+        id: u.id,
+        name: u.name,
+        email: u.email ?? googleEmail,
+        phone: u.phone ?? '',
+        isGuest: false,
+      });
+      setIsBackendAuth(true);
+      setAuthModalOpen(false);
+      openAddressModal(true);
+
+      const firstName = u.name.split(' ')[0] || 'there';
+      if (savedCount > 0) {
+        showToast(
+          `Welcome, ${firstName}! ${savedCount} cart item(s) saved — mark your delivery location.`,
+        );
+      } else if (!u.phone) {
+        showToast(
+          `Welcome, ${firstName}! Mark your delivery location & add your phone in Profile.`,
+        );
+      } else {
+        showToast(`Welcome, ${firstName}! Please mark your delivery location.`);
+      }
+
+      void bootstrapBackendData();
+      return { ok: true, message: 'Signed in with Google.' };
+    } catch (err) {
+      if (err instanceof ApiError) {
+        if (err.status === 409 && err.code === 'GOOGLE_LINK_REQUIRED') {
+          return {
+            ok: false,
+            linkRequired: true,
+            idToken,
+            email: googleEmail,
+            message:
+              err.message ||
+              'An account with this email already exists. Enter your existing password to link Google.',
+          };
+        }
+        return { ok: false, message: err.message };
+      }
+
+      const fbCode = (err as { code?: string } | null)?.code;
+      if (
+        fbCode === 'auth/popup-closed-by-user' ||
+        fbCode === 'auth/cancelled-popup-request'
+      ) {
+        return { ok: false, cancelled: true, message: '' };
+      }
+      if (fbCode === 'auth/popup-blocked') {
+        return {
+          ok: false,
+          message: 'Popup was blocked by your browser. Please allow popups and try again.',
+        };
+      }
+      if (fbCode === 'auth/unauthorized-domain') {
+        return {
+          ok: false,
+          message:
+            'This domain is not yet authorized in Firebase Authentication. Please try again after adding it in Firebase Console.',
+        };
+      }
+      return {
+        ok: false,
+        message: 'Google Sign-In failed. Please try again.',
+      };
+    }
+  };
+
   const logoutDemo = async () => {
     if (isBackendAuth) {
       try {
@@ -798,6 +893,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         // Proceed with local sign-out even if server logout fails
       }
     }
+    await signOutFirebase();
     setAccessToken(null);
     setIsBackendAuth(false);
     setOrders([]);
@@ -843,6 +939,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         user,
         updateUser,
         loginWithPassword,
+        loginWithGoogle,
         registerAccount,
         logoutDemo,
         cart,

@@ -17,12 +17,35 @@ import { ApiError, iqqaApi } from '../services/api';
 
 export type AuthTab = 'login' | 'register' | 'forgot';
 
+type InternalView = AuthTab | 'linkGoogle';
+
 interface AuthFormProps {
   initialTab?: AuthTab;
   onSuccess?: () => void;
   onClose?: () => void;
   standalone?: boolean;
 }
+
+const GoogleIcon: React.FC = () => (
+  <svg width="20" height="20" viewBox="0 0 48 48" aria-hidden="true">
+    <path
+      fill="#EA4335"
+      d="M24 9.5c3.54 0 6.71 1.22 9.21 3.6l6.85-6.85C35.9 2.38 30.47 0 24 0 14.62 0 6.51 5.38 2.56 13.22l7.98 6.19C12.43 13.72 17.74 9.5 24 9.5z"
+    />
+    <path
+      fill="#4285F4"
+      d="M46.98 24.55c0-1.57-.15-3.09-.38-4.55H24v9.02h12.94c-.58 2.96-2.26 5.48-4.78 7.18l7.73 6c4.51-4.18 7.09-10.36 7.09-17.65z"
+    />
+    <path
+      fill="#FBBC05"
+      d="M10.53 28.59a14.5 14.5 0 0 1 0-9.18l-7.98-6.19a24.01 24.01 0 0 0 0 21.56l7.98-6.19z"
+    />
+    <path
+      fill="#34A853"
+      d="M24 48c6.48 0 11.93-2.13 15.89-5.81l-7.73-6c-2.15 1.45-4.92 2.3-8.16 2.3-6.26 0-11.57-4.22-13.47-9.91l-7.98 6.19C6.51 42.62 14.62 48 24 48z"
+    />
+  </svg>
+);
 
 export const AuthFormCard: React.FC<AuthFormProps> = ({
   initialTab = 'login',
@@ -31,8 +54,8 @@ export const AuthFormCard: React.FC<AuthFormProps> = ({
   standalone = false,
 }) => {
   const navigate = useNavigate();
-  const { loginWithPassword, registerAccount } = useApp();
-  const [tab, setTab] = useState<AuthTab>(initialTab);
+  const { loginWithPassword, loginWithGoogle, registerAccount } = useApp();
+  const [tab, setTab] = useState<InternalView>(initialTab);
 
   // Login fields
   const [identifier, setIdentifier] = useState('');
@@ -50,32 +73,37 @@ export const AuthFormCard: React.FC<AuthFormProps> = ({
   const [resetSent, setResetSent] = useState(false);
   const [resetUnavailable, setResetUnavailable] = useState(false);
 
+  // Google link fields (for 409 GOOGLE_LINK_REQUIRED)
+  const [pendingGoogleToken, setPendingGoogleToken] = useState('');
+  const [pendingGoogleEmail, setPendingGoogleEmail] = useState('');
+  const [linkPassword, setLinkPassword] = useState('');
+
   const [showPassword, setShowPassword] = useState(false);
   const [submitting, setSubmitting] = useState(false);
+  const [googleLoading, setGoogleLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [googleNotice, setGoogleNotice] = useState(false);
 
   useEffect(() => {
     setTab(initialTab);
     setError(null);
     setResetSent(false);
     setResetUnavailable(false);
-    setGoogleNotice(false);
+    setPendingGoogleToken('');
+    setLinkPassword('');
   }, [initialTab]);
 
-  const switchTab = (next: AuthTab) => {
+  const switchTab = (next: InternalView) => {
     setTab(next);
     setError(null);
-    setGoogleNotice(false);
     if (next !== 'forgot') {
       setResetSent(false);
       setResetUnavailable(false);
     }
-  };
-
-  const handleGoogleClick = () => {
-    setError(null);
-    setGoogleNotice(true);
+    if (next !== 'linkGoogle') {
+      setPendingGoogleToken('');
+      setPendingGoogleEmail('');
+      setLinkPassword('');
+    }
   };
 
   const handleLogin = async (e: React.FormEvent) => {
@@ -89,6 +117,55 @@ export const AuthFormCard: React.FC<AuthFormProps> = ({
         return;
       }
       onSuccess?.();
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  const handleGoogleClick = async () => {
+    setError(null);
+    setGoogleLoading(true);
+    try {
+      const res = await loginWithGoogle();
+      if (res.ok) {
+        onSuccess?.();
+        return;
+      }
+      if (res.linkRequired && res.idToken) {
+        setPendingGoogleToken(res.idToken);
+        setPendingGoogleEmail(res.email || '');
+        setTab('linkGoogle');
+        setError(null);
+        return;
+      }
+      if (!res.cancelled && res.message) {
+        setError(res.message);
+      }
+    } finally {
+      setGoogleLoading(false);
+    }
+  };
+
+  const handleLinkGoogleSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setError(null);
+    if (!linkPassword) {
+      setError('Please enter your existing account password.');
+      return;
+    }
+    setSubmitting(true);
+    try {
+      const res = await loginWithGoogle({
+        idToken: pendingGoogleToken,
+        password: linkPassword,
+      });
+      if (res.ok) {
+        setPendingGoogleToken('');
+        setLinkPassword('');
+        onSuccess?.();
+        return;
+      }
+      setError(res.message || 'Could not link Google account.');
     } finally {
       setSubmitting(false);
     }
@@ -174,14 +251,18 @@ export const AuthFormCard: React.FC<AuthFormProps> = ({
       ? 'Welcome back'
       : tab === 'register'
         ? 'Create account'
-        : 'Reset password';
+        : tab === 'linkGoogle'
+          ? 'Link Google account'
+          : 'Reset password';
 
   const subtitle =
     tab === 'login'
       ? 'Sign in with your IQQA customer account'
       : tab === 'register'
         ? 'Register to browse live stores & place orders'
-        : 'Enter your registered email or phone number';
+        : tab === 'linkGoogle'
+          ? 'Confirm your existing password to link Google Sign-In'
+          : 'Enter your registered email or phone number';
 
   return (
     <div className={standalone ? 'card auth-standalone-card' : ''}>
@@ -220,7 +301,7 @@ export const AuthFormCard: React.FC<AuthFormProps> = ({
       </div>
 
       {/* Same screen Login / Register toggle */}
-      {tab !== 'forgot' && (
+      {(tab === 'login' || tab === 'register') && (
         <div className="auth-tabs" role="tablist">
           <button
             type="button"
@@ -300,7 +381,7 @@ export const AuthFormCard: React.FC<AuthFormProps> = ({
             type="submit"
             className="btn btn-primary btn-full"
             style={{ minHeight: 46 }}
-            disabled={submitting}
+            disabled={submitting || googleLoading}
           >
             {submitting ? 'Signing in...' : 'Login'}
           </button>
@@ -312,37 +393,12 @@ export const AuthFormCard: React.FC<AuthFormProps> = ({
           <button
             type="button"
             className="auth-google-btn"
-            onClick={handleGoogleClick}
+            disabled={submitting || googleLoading}
+            onClick={() => void handleGoogleClick()}
           >
-            <svg width="20" height="20" viewBox="0 0 48 48" aria-hidden="true">
-              <path
-                fill="#EA4335"
-                d="M24 9.5c3.54 0 6.71 1.22 9.21 3.6l6.85-6.85C35.9 2.38 30.47 0 24 0 14.62 0 6.51 5.38 2.56 13.22l7.98 6.19C12.43 13.72 17.74 9.5 24 9.5z"
-              />
-              <path
-                fill="#4285F4"
-                d="M46.98 24.55c0-1.57-.15-3.09-.38-4.55H24v9.02h12.94c-.58 2.96-2.26 5.48-4.78 7.18l7.73 6c4.51-4.18 7.09-10.36 7.09-17.65z"
-              />
-              <path
-                fill="#FBBC05"
-                d="M10.53 28.59a14.5 14.5 0 0 1 0-9.18l-7.98-6.19a24.01 24.01 0 0 0 0 21.56l7.98-6.19z"
-              />
-              <path
-                fill="#34A853"
-                d="M24 48c6.48 0 11.93-2.13 15.89-5.81l-7.73-6c-2.15 1.45-4.92 2.3-8.16 2.3-6.26 0-11.57-4.22-13.47-9.91l-7.98 6.19C6.51 42.62 14.62 48 24 48z"
-              />
-            </svg>
-            Continue with Google
+            <GoogleIcon />
+            {googleLoading ? 'Connecting to Google...' : 'Continue with Google'}
           </button>
-
-          {googleNotice && (
-            <div className="auth-info-box">
-              <strong>Google Sign-In coming soon</strong>
-              <span>
-                Please continue with your email address or phone number for now.
-              </span>
-            </div>
-          )}
 
           <p className="auth-switch-hint">
             New to IQQA?{' '}
@@ -448,7 +504,7 @@ export const AuthFormCard: React.FC<AuthFormProps> = ({
             type="submit"
             className="btn btn-primary btn-full"
             style={{ minHeight: 46 }}
-            disabled={submitting}
+            disabled={submitting || googleLoading}
           >
             {submitting ? 'Creating account...' : 'Create Account'}
           </button>
@@ -460,37 +516,12 @@ export const AuthFormCard: React.FC<AuthFormProps> = ({
           <button
             type="button"
             className="auth-google-btn"
-            onClick={handleGoogleClick}
+            disabled={submitting || googleLoading}
+            onClick={() => void handleGoogleClick()}
           >
-            <svg width="20" height="20" viewBox="0 0 48 48" aria-hidden="true">
-              <path
-                fill="#EA4335"
-                d="M24 9.5c3.54 0 6.71 1.22 9.21 3.6l6.85-6.85C35.9 2.38 30.47 0 24 0 14.62 0 6.51 5.38 2.56 13.22l7.98 6.19C12.43 13.72 17.74 9.5 24 9.5z"
-              />
-              <path
-                fill="#4285F4"
-                d="M46.98 24.55c0-1.57-.15-3.09-.38-4.55H24v9.02h12.94c-.58 2.96-2.26 5.48-4.78 7.18l7.73 6c4.51-4.18 7.09-10.36 7.09-17.65z"
-              />
-              <path
-                fill="#FBBC05"
-                d="M10.53 28.59a14.5 14.5 0 0 1 0-9.18l-7.98-6.19a24.01 24.01 0 0 0 0 21.56l7.98-6.19z"
-              />
-              <path
-                fill="#34A853"
-                d="M24 48c6.48 0 11.93-2.13 15.89-5.81l-7.73-6c-2.15 1.45-4.92 2.3-8.16 2.3-6.26 0-11.57-4.22-13.47-9.91l-7.98 6.19C6.51 42.62 14.62 48 24 48z"
-              />
-            </svg>
-            Sign up with Google
+            <GoogleIcon />
+            {googleLoading ? 'Connecting to Google...' : 'Sign up with Google'}
           </button>
-
-          {googleNotice && (
-            <div className="auth-info-box">
-              <strong>Google Sign-In coming soon</strong>
-              <span>
-                Please register using your email address or phone number for now.
-              </span>
-            </div>
-          )}
 
           <p className="auth-switch-hint">
             Already have an account?{' '}
@@ -498,6 +529,66 @@ export const AuthFormCard: React.FC<AuthFormProps> = ({
               Login
             </button>
           </p>
+        </form>
+      )}
+
+      {tab === 'linkGoogle' && (
+        <form onSubmit={(e) => void handleLinkGoogleSubmit(e)} className="auth-form">
+          <button
+            type="button"
+            className="auth-back-link"
+            onClick={() => switchTab('login')}
+          >
+            <ArrowLeft size={14} /> Back to Login
+          </button>
+
+          <div className="auth-info-box">
+            <strong>Existing account found</strong>
+            <span>
+              {pendingGoogleEmail ? (
+                <>
+                  An IQQA account already uses <strong>{pendingGoogleEmail}</strong>. Enter your existing password once to link Google Sign-In.
+                </>
+              ) : (
+                'An IQQA account already exists with this email. Enter your existing password once to link Google Sign-In.'
+              )}
+            </span>
+          </div>
+
+          <div className="form-group">
+            <label className="form-label">Existing Account Password</label>
+            <div className="input-with-icon">
+              <Lock size={16} />
+              <input
+                className="form-input"
+                type={showPassword ? 'text' : 'password'}
+                placeholder="Enter your existing password"
+                value={linkPassword}
+                onChange={(e) => setLinkPassword(e.target.value)}
+                required
+                autoFocus
+              />
+              <button
+                type="button"
+                className="input-eye-btn"
+                onClick={() => setShowPassword((v) => !v)}
+                aria-label={showPassword ? 'Hide password' : 'Show password'}
+              >
+                {showPassword ? <EyeOff size={16} /> : <Eye size={16} />}
+              </button>
+            </div>
+          </div>
+
+          {error && <div className="form-error">{error}</div>}
+
+          <button
+            type="submit"
+            className="btn btn-primary btn-full"
+            style={{ minHeight: 46 }}
+            disabled={submitting}
+          >
+            {submitting ? 'Linking account...' : 'Link Google & Sign In'}
+          </button>
         </form>
       )}
 
@@ -600,6 +691,7 @@ export const AuthModal: React.FC = () => {
         aria-modal="true"
         aria-label="Login, Register, or Reset Password"
       >
+        <div className="modal-handle" aria-hidden="true" />
         <AuthFormCard
           initialTab={authModalTab}
           onSuccess={closeAuthModal}

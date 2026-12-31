@@ -75,6 +75,37 @@ export const ProfilePage: React.FC = () => {
           </button>
         </div>
 
+        {/* Profile completion prompt for Google users without a phone number */}
+        {!user.isGuest && !user.phone && !editing && (
+          <div
+            className="card card-padded"
+            style={{
+              marginBottom: 16,
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'space-between',
+              flexWrap: 'wrap',
+              gap: 10,
+              borderColor: '#0a0a0a',
+              background: '#f4f4f5',
+            }}
+          >
+            <div style={{ fontSize: 13 }}>
+              <strong>Complete your profile</strong>
+              <div style={{ color: 'var(--secondary-text)', marginTop: 2 }}>
+                Add your phone number for faster delivery updates.
+              </div>
+            </div>
+            <button
+              type="button"
+              className="btn btn-primary btn-sm"
+              onClick={() => setEditing(true)}
+            >
+              Add Phone
+            </button>
+          </div>
+        )}
+
         {editing && (
           <form
             onSubmit={handleSave}

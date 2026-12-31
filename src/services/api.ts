@@ -472,6 +472,23 @@ export const iqqaApi = {
     return res.data;
   },
 
+  googleSignIn: async (idToken: string, password?: string) => {
+    const body: { idToken: string; client: 'web'; password?: string } = {
+      idToken,
+      client: 'web',
+    };
+    if (password) {
+      body.password = password;
+    }
+    const res = await apiRequest<BackendSessionResponse>('/auth/google', {
+      method: 'POST',
+      body,
+      credentials: 'include',
+    });
+    setAccessToken(res.data.accessToken);
+    return res.data;
+  },
+
   refresh: async () => {
     const ok = await doRefresh();
     return ok;
