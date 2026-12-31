@@ -132,7 +132,7 @@ export const OrdersPage: React.FC = () => {
                   }}
                   onClick={() => navigate(`/orders/${order.id}`)}
                 >
-                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 10 }}>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 8 }}>
                     <div>
                       <div style={{ fontSize: 15, fontWeight: 800 }}>
                         Order #{order.orderNumber}
@@ -144,7 +144,7 @@ export const OrdersPage: React.FC = () => {
                     <span className={`status-pill ${badge.cls}`}>{badge.label}</span>
                   </div>
 
-                  <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                  <div style={{ display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: 8 }}>
                     {order.items.slice(0, 4).map((item) => (
                       <img
                         key={`${item.productId}-${item.variantId}`}

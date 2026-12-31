@@ -12,15 +12,7 @@ export const OrderSuccessPage: React.FC = () => {
 
   return (
     <div className="container" style={{ paddingTop: 48, paddingBottom: 48 }}>
-      <div
-        className="card card-padded"
-        style={{
-          maxWidth: 520,
-          margin: '0 auto',
-          textAlign: 'center',
-          padding: '40px 28px',
-        }}
-      >
+      <div className="card card-padded order-success-card">
         <div
           style={{
             width: 72,
@@ -69,9 +61,9 @@ export const OrderSuccessPage: React.FC = () => {
               <strong>{order.paymentMethod}</strong>
             </div>
             {order.paymentId && (
-              <div style={{ display: 'flex', justifyContent: 'space-between', gap: 12 }}>
+              <div style={{ display: 'flex', justifyContent: 'space-between', flexWrap: 'wrap', gap: '4px 12px' }}>
                 <span style={{ color: 'var(--secondary-text)' }}>Payment ID</span>
-                <code style={{ fontSize: 12, fontWeight: 700 }}>{order.paymentId}</code>
+                <code style={{ fontSize: 12, fontWeight: 700, wordBreak: 'break-all' }}>{order.paymentId}</code>
               </div>
             )}
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>

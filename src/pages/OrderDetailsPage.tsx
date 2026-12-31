@@ -150,7 +150,7 @@ export const OrderDetailsPage: React.FC = () => {
     <div className="page-muted" style={{ paddingTop: 20, paddingBottom: 40 }}>
       <div className="container">
         <div className="page-back-row" style={{ justifyContent: 'space-between', flexWrap: 'wrap' }}>
-          <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 10, minWidth: 0 }}>
             <button type="button" className="icon-circle-btn" onClick={() => navigate(-1)}>
               <ArrowLeft size={18} />
             </button>
@@ -235,7 +235,7 @@ export const OrderDetailsPage: React.FC = () => {
                     borderRadius: 9,
                   }}
                 />
-                <div style={{ flex: 1 }}>
+                <div style={{ flex: 1, minWidth: 0, wordBreak: 'break-word' }}>
                   <div style={{ fontSize: 13.5, fontWeight: 700 }}>{item.name}</div>
                   <div style={{ fontSize: 12, color: 'var(--secondary-text)' }}>
                     {item.variantLabel} × {item.quantity}

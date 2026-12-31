@@ -130,7 +130,7 @@ export const ProductDetailsPage: React.FC = () => {
         >
           <ArrowLeft size={18} />
         </button>
-        <div style={{ fontSize: 13, color: 'var(--secondary-text)' }}>
+        <div style={{ fontSize: 13, color: 'var(--secondary-text)', minWidth: 0, overflowWrap: 'anywhere' }}>
           Home / {category?.name ?? 'Catalog'} /{' '}
           <strong style={{ color: 'var(--primary-text)' }}>{product.name}</strong>
         </div>
@@ -179,7 +179,7 @@ export const ProductDetailsPage: React.FC = () => {
             </span>
           </div>
 
-          <h1 style={{ margin: 0, fontSize: 26, fontWeight: 800, letterSpacing: -0.4 }}>
+          <h1 className="pdp-title">
             {product.name}
           </h1>
 
@@ -236,16 +236,7 @@ export const ProductDetailsPage: React.FC = () => {
           </div>
 
           {/* Price & CTA */}
-          <div
-            className="card card-padded"
-            style={{
-              display: 'flex',
-              alignItems: 'center',
-              justifyContent: 'space-between',
-              gap: 16,
-              background: 'var(--surface-muted)',
-            }}
-          >
+          <div className="card card-padded pdp-price-cta-card">
             <div>
               <div style={{ fontSize: 12, color: 'var(--secondary-text)' }}>
                 {variant.label}

@@ -19,8 +19,8 @@ export const AddressesPage: React.FC = () => {
   return (
     <div className="page-muted" style={{ paddingTop: 20, paddingBottom: 40 }}>
       <div className="container">
-        <div className="page-back-row" style={{ justifyContent: 'space-between' }}>
-          <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+        <div className="page-back-row" style={{ justifyContent: 'space-between', flexWrap: 'wrap', gap: 10 }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 10, minWidth: 0 }}>
             <button type="button" className="icon-circle-btn" onClick={() => navigate(-1)}>
               <ArrowLeft size={18} />
             </button>
@@ -64,7 +64,7 @@ export const AddressesPage: React.FC = () => {
                   gap: 12,
                 }}
               >
-                <div style={{ flex: 1, cursor: 'pointer' }} onClick={() => selectAddress(addr.id)}>
+                <div style={{ flex: 1, minWidth: 0, cursor: 'pointer', wordBreak: 'break-word' }} onClick={() => selectAddress(addr.id)}>
                   <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
                     <strong style={{ fontSize: 15 }}>{addr.label}</strong>
                     {active && (

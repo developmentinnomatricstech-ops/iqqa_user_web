@@ -175,7 +175,7 @@ export const CategoryProductsPage: React.FC = () => {
 
             <select
               className="form-select"
-              style={{ width: 'auto', minWidth: 140, padding: '7px 10px', fontSize: 12.5 }}
+              style={{ width: 'auto', maxWidth: '100%', padding: '7px 10px', fontSize: 12.5 }}
               value={sortBy}
               onChange={(e) => setSortBy(e.target.value as ProductSortOption)}
             >

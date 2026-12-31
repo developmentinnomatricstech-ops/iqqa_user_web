@@ -64,13 +64,7 @@ export const CategoriesPage: React.FC = () => {
             <h2 className="section-title" style={{ marginBottom: 14 }}>
               {sec.name}
             </h2>
-            <div
-              style={{
-                display: 'grid',
-                gridTemplateColumns: 'repeat(auto-fill, minmax(130px, 1fr))',
-                gap: 14,
-              }}
-            >
+            <div className="categories-section-grid">
               {items.map((cat) => (
                 <button
                   key={cat.id}
