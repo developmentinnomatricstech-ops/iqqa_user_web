@@ -858,7 +858,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         return { ok: false, message: err.message };
       }
 
-      const fbCode = (err as { code?: string } | null)?.code;
+      const fbErr = err as { code?: string; message?: string } | null;
+      const fbCode = fbErr?.code;
       if (
         fbCode === 'auth/popup-closed-by-user' ||
         fbCode === 'auth/cancelled-popup-request'
@@ -875,12 +876,39 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         return {
           ok: false,
           message:
-            'This domain is not yet authorized in Firebase Authentication. Please try again after adding it in Firebase Console.',
+            'This domain is not authorized in Firebase Authentication. Add it under Firebase Console → Authentication → Settings → Authorized domains.',
         };
       }
+      if (fbCode === 'auth/operation-not-allowed') {
+        return {
+          ok: false,
+          message:
+            'Google sign-in provider is disabled in Firebase Console. Enable Google under Authentication → Sign-in method.',
+        };
+      }
+      if (fbCode === 'auth/configuration-not-found') {
+        return {
+          ok: false,
+          message:
+            'Firebase Authentication is not set up for this project yet. Open Firebase Console → Authentication → Get started.',
+        };
+      }
+      if (fbCode === 'auth/invalid-api-key') {
+        return {
+          ok: false,
+          message: 'Invalid Firebase API key configuration.',
+        };
+      }
+      if (fbCode === 'auth/network-request-failed') {
+        return {
+          ok: false,
+          message: 'Network error while connecting to Google Sign-In. Check your connection and try again.',
+        };
+      }
+      const detail = fbCode ? ` (${fbCode})` : fbErr?.message ? ` (${fbErr.message})` : '';
       return {
         ok: false,
-        message: 'Google Sign-In failed. Please try again.',
+        message: `Google Sign-In failed${detail}. Please try again.`,
       };
     }
   };
