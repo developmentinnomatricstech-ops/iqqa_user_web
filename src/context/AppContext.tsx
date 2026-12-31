@@ -83,6 +83,7 @@ interface RegisterInput {
   email?: string;
   phone?: string;
   password: string;
+  verificationToken?: string;
 }
 
 interface AppContextValue {
@@ -877,6 +878,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         email: email || undefined,
         phone: phone || undefined,
         password,
+        verificationToken: input.verificationToken,
       });
       authEpochRef.current += 1;
       const u = session.user;

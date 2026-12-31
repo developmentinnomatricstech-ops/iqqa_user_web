@@ -59,14 +59,37 @@ export class ApiError extends Error {
   status: number;
   code: string;
   details: ApiErrorDetail[];
+  retryAfterSeconds?: number;
 
-  constructor(status: number, code: string, message: string, details: ApiErrorDetail[] = []) {
+  constructor(
+    status: number,
+    code: string,
+    message: string,
+    details: ApiErrorDetail[] = [],
+    retryAfterSeconds?: number,
+  ) {
     super(message);
     this.name = 'ApiError';
     this.status = status;
     this.code = code;
     this.details = details;
+    this.retryAfterSeconds = retryAfterSeconds;
   }
+}
+
+function parseRetryAfter(header: string | null): number | undefined {
+  if (!header) return undefined;
+  const trimmed = header.trim();
+  const numeric = Number(trimmed);
+  if (Number.isFinite(numeric) && numeric > 0) {
+    return Math.ceil(numeric);
+  }
+  const dateMs = Date.parse(trimmed);
+  if (!Number.isNaN(dateMs)) {
+    const diff = Math.ceil((dateMs - Date.now()) / 1000);
+    return diff > 0 ? diff : undefined;
+  }
+  return undefined;
 }
 
 // In-memory JWT storage (per security guidance in API audit)
@@ -215,6 +238,7 @@ export async function apiRequest<T>(
       err?.code || `HTTP_${res.status}`,
       detailMsg || err?.message || `Request failed (${res.status})`,
       err?.details || [],
+      parseRetryAfter(res.headers.get('Retry-After')),
     );
   }
 
@@ -447,11 +471,69 @@ export const iqqaApi = {
   health: () => apiRequest<{ data: { status: string } }>('/health'),
 
   // Auth & Profile
+  requestOtp: (email: string, purpose: 'SIGNUP' | 'PASSWORD_RESET') =>
+    apiRequest<{ data: { accepted: boolean } }>('/auth/otp/request', {
+      method: 'POST',
+      body: {
+        email: email.trim().toLowerCase(),
+        role: 'CUSTOMER',
+        purpose,
+      },
+      credentials: 'include',
+    }),
+
+  verifySignupOtp: (email: string, otp: string) =>
+    apiRequest<{ data: { verificationToken: string; expiresIn: number } }>(
+      '/auth/otp/verify',
+      {
+        method: 'POST',
+        body: {
+          email: email.trim().toLowerCase(),
+          role: 'CUSTOMER',
+          purpose: 'SIGNUP',
+          otp: otp.trim(),
+        },
+        credentials: 'include',
+      },
+    ),
+
+  verifyPasswordResetOtp: (email: string, otp: string) =>
+    apiRequest<{ data: { resetToken: string; expiresIn: number } }>(
+      '/auth/otp/verify',
+      {
+        method: 'POST',
+        body: {
+          email: email.trim().toLowerCase(),
+          role: 'CUSTOMER',
+          purpose: 'PASSWORD_RESET',
+          otp: otp.trim(),
+        },
+        credentials: 'include',
+      },
+    ),
+
+  resetPasswordWithOtp: (input: {
+    email: string;
+    resetToken: string;
+    newPassword: string;
+  }) =>
+    apiRequest<null>('/auth/password/reset', {
+      method: 'POST',
+      body: {
+        email: input.email.trim().toLowerCase(),
+        role: 'CUSTOMER',
+        resetToken: input.resetToken,
+        newPassword: input.newPassword,
+      },
+      credentials: 'include',
+    }),
+
   register: async (input: {
     name: string;
     email?: string;
     phone?: string;
     password: string;
+    verificationToken?: string;
   }) => {
     const body: Record<string, string> = {
       name: input.name.trim(),
@@ -460,6 +542,7 @@ export const iqqaApi = {
     };
     if (input.email?.trim()) body.email = input.email.trim().toLowerCase();
     if (input.phone?.trim()) body.phone = normalizePhoneForApi(input.phone);
+    if (input.verificationToken) body.verificationToken = input.verificationToken;
 
     const res = await apiRequest<BackendSessionResponse>('/auth/register', {
       method: 'POST',

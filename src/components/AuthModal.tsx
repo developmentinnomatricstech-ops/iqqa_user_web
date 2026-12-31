@@ -1,5 +1,4 @@
 import React, { useEffect, useState } from 'react';
-import { useNavigate } from 'react-router-dom';
 import {
   ArrowLeft,
   CheckCircle2,
@@ -9,6 +8,8 @@ import {
   Lock,
   Mail,
   Phone,
+  RefreshCw,
+  ShieldCheck,
   User,
   X,
 } from 'lucide-react';
@@ -18,6 +19,43 @@ import { ApiError, iqqaApi } from '../services/api';
 export type AuthTab = 'login' | 'register' | 'forgot';
 
 type InternalView = AuthTab | 'linkGoogle';
+type ForgotStep = 'email' | 'otp' | 'password' | 'done';
+type RegisterStep = 'details' | 'otp';
+
+const OTP_COOLDOWN_SECONDS = 60;
+const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+
+function sanitizeOtpInput(raw: string): string {
+  return raw.replace(/\D/g, '').slice(0, 6);
+}
+
+function validateNewPassword(password: string, confirm: string): string | null {
+  if (password.length < 12) {
+    return 'Password must be at least 12 characters long.';
+  }
+  if (new TextEncoder().encode(password).length > 72) {
+    return 'Password must be 72 bytes or fewer.';
+  }
+  if (password !== confirm) {
+    return 'Passwords do not match.';
+  }
+  return null;
+}
+
+function formatOtpError(err: unknown, fallback: string): string {
+  if (err instanceof ApiError) {
+    if (err.code === 'OTP_UNAVAILABLE' || err.code === 'OTP_EMAIL_UNAVAILABLE') {
+      return 'Email OTP service is temporarily unavailable. Please try again in a few minutes.';
+    }
+    if (err.code === 'RATE_LIMITED' || err.status === 429) {
+      return err.retryAfterSeconds
+        ? `Too many requests. Please wait ${err.retryAfterSeconds}s and try again.`
+        : 'Too many OTP requests. Please wait a minute and try again.';
+    }
+    return err.message || fallback;
+  }
+  return fallback;
+}
 
 interface AuthFormProps {
   initialTab?: AuthTab;
@@ -53,7 +91,6 @@ export const AuthFormCard: React.FC<AuthFormProps> = ({
   onClose,
   standalone = false,
 }) => {
-  const navigate = useNavigate();
   const { loginWithPassword, loginWithGoogle, registerAccount } = useApp();
   const [tab, setTab] = useState<InternalView>(initialTab);
 
@@ -61,17 +98,24 @@ export const AuthFormCard: React.FC<AuthFormProps> = ({
   const [identifier, setIdentifier] = useState('');
   const [loginPassword, setLoginPassword] = useState('');
 
-  // Register fields
+  // Register fields + Email OTP step
   const [name, setName] = useState('');
   const [email, setEmail] = useState('');
   const [phone, setPhone] = useState('');
   const [regPassword, setRegPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
+  const [registerStep, setRegisterStep] = useState<RegisterStep>('details');
+  const [signupOtp, setSignupOtp] = useState('');
+  const [signupCooldown, setSignupCooldown] = useState(0);
 
-  // Forgot password fields
-  const [resetIdentifier, setResetIdentifier] = useState('');
-  const [resetSent, setResetSent] = useState(false);
-  const [resetUnavailable, setResetUnavailable] = useState(false);
+  // Forgot password Email OTP flow
+  const [forgotStep, setForgotStep] = useState<ForgotStep>('email');
+  const [resetEmail, setResetEmail] = useState('');
+  const [resetOtp, setResetOtp] = useState('');
+  const [resetToken, setResetToken] = useState('');
+  const [newPassword, setNewPassword] = useState('');
+  const [confirmNewPassword, setConfirmNewPassword] = useState('');
+  const [resetCooldown, setResetCooldown] = useState(0);
 
   // Google link fields (for 409 GOOGLE_LINK_REQUIRED)
   const [pendingGoogleToken, setPendingGoogleToken] = useState('');
@@ -80,24 +124,58 @@ export const AuthFormCard: React.FC<AuthFormProps> = ({
 
   const [showPassword, setShowPassword] = useState(false);
   const [submitting, setSubmitting] = useState(false);
+  const [resending, setResending] = useState(false);
   const [googleLoading, setGoogleLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
 
   useEffect(() => {
     setTab(initialTab);
     setError(null);
-    setResetSent(false);
-    setResetUnavailable(false);
+    setNotice(null);
+    setRegisterStep('details');
+    setSignupOtp('');
+    setForgotStep('email');
+    setResetOtp('');
+    setResetToken('');
+    setNewPassword('');
+    setConfirmNewPassword('');
     setPendingGoogleToken('');
     setLinkPassword('');
   }, [initialTab]);
 
+  // Countdown timer for Signup OTP resend cooldown
+  useEffect(() => {
+    if (signupCooldown <= 0) return;
+    const id = window.setInterval(() => {
+      setSignupCooldown((s) => (s > 1 ? s - 1 : 0));
+    }, 1000);
+    return () => window.clearInterval(id);
+  }, [signupCooldown]);
+
+  // Countdown timer for Password Reset OTP resend cooldown
+  useEffect(() => {
+    if (resetCooldown <= 0) return;
+    const id = window.setInterval(() => {
+      setResetCooldown((s) => (s > 1 ? s - 1 : 0));
+    }, 1000);
+    return () => window.clearInterval(id);
+  }, [resetCooldown]);
+
   const switchTab = (next: InternalView) => {
     setTab(next);
     setError(null);
+    setNotice(null);
+    if (next !== 'register') {
+      setRegisterStep('details');
+      setSignupOtp('');
+    }
     if (next !== 'forgot') {
-      setResetSent(false);
-      setResetUnavailable(false);
+      setForgotStep('email');
+      setResetOtp('');
+      setResetToken('');
+      setNewPassword('');
+      setConfirmNewPassword('');
     }
     if (next !== 'linkGoogle') {
       setPendingGoogleToken('');
@@ -106,9 +184,11 @@ export const AuthFormCard: React.FC<AuthFormProps> = ({
     }
   };
 
+  /* -------------------- Login -------------------- */
   const handleLogin = async (e: React.FormEvent) => {
     e.preventDefault();
     setError(null);
+    setNotice(null);
     setSubmitting(true);
     try {
       const res = await loginWithPassword(identifier, loginPassword);
@@ -122,8 +202,10 @@ export const AuthFormCard: React.FC<AuthFormProps> = ({
     }
   };
 
+  /* -------------------- Google Sign-In -------------------- */
   const handleGoogleClick = async () => {
     setError(null);
+    setNotice(null);
     setGoogleLoading(true);
     try {
       const res = await loginWithGoogle();
@@ -171,76 +253,241 @@ export const AuthFormCard: React.FC<AuthFormProps> = ({
     }
   };
 
-  const handleRegister = async (e: React.FormEvent) => {
+  /* -------------------- Register + Email OTP -------------------- */
+  const handleRegisterDetails = async (e: React.FormEvent) => {
     e.preventDefault();
     setError(null);
-    if (!email.trim() && !phone.trim()) {
+    setNotice(null);
+
+    const cleanName = name.trim();
+    const cleanEmail = email.trim().toLowerCase();
+    const cleanPhone = phone.trim();
+
+    if (cleanName.length < 2) {
+      setError('Please enter your full name.');
+      return;
+    }
+    if (!cleanEmail && !cleanPhone) {
       setError('Please enter at least an email or phone number.');
       return;
     }
-    if (regPassword.length < 12) {
-      setError('Password must be at least 12 characters long.');
+    if (cleanEmail && !EMAIL_REGEX.test(cleanEmail)) {
+      setError('Please enter a valid email address.');
       return;
     }
-    if (regPassword !== confirmPassword) {
-      setError('Passwords do not match.');
+    if (cleanPhone && cleanPhone.replace(/\D/g, '').length < 10) {
+      setError('Please enter a valid 10-digit phone number.');
       return;
     }
+    const pwdError = validateNewPassword(regPassword, confirmPassword);
+    if (pwdError) {
+      setError(pwdError);
+      return;
+    }
+
+    // Phone-only registration bypasses email OTP
+    if (!cleanEmail) {
+      setSubmitting(true);
+      try {
+        const res = await registerAccount({
+          name: cleanName,
+          phone: cleanPhone,
+          password: regPassword,
+        });
+        if (!res.ok) {
+          setError(res.message);
+          return;
+        }
+        onSuccess?.();
+      } finally {
+        setSubmitting(false);
+      }
+      return;
+    }
+
+    // Email provided -> send 6-digit signup OTP first
     setSubmitting(true);
     try {
-      const res = await registerAccount({
-        name,
-        email: email.trim() || undefined,
-        phone: phone.trim() || undefined,
-        password: regPassword,
-      });
-      if (!res.ok) {
-        setError(res.message);
-        return;
+      await iqqaApi.requestOtp(cleanEmail, 'SIGNUP');
+      setSignupOtp('');
+      setRegisterStep('otp');
+      setSignupCooldown(OTP_COOLDOWN_SECONDS);
+      setNotice(`We sent a 6-digit verification code to ${cleanEmail}.`);
+    } catch (err) {
+      if (err instanceof ApiError && err.retryAfterSeconds) {
+        setSignupCooldown(err.retryAfterSeconds);
       }
-      onSuccess?.();
+      setError(formatOtpError(err, 'Could not send verification code. Please try again.'));
     } finally {
       setSubmitting(false);
     }
   };
 
-  const handleForgotPassword = async (e: React.FormEvent) => {
+  const handleResendSignupOtp = async () => {
+    const cleanEmail = email.trim().toLowerCase();
+    if (!cleanEmail || signupCooldown > 0 || resending) return;
+    setError(null);
+    setNotice(null);
+    setResending(true);
+    try {
+      await iqqaApi.requestOtp(cleanEmail, 'SIGNUP');
+      setSignupCooldown(OTP_COOLDOWN_SECONDS);
+      setNotice(`A new 6-digit code was sent to ${cleanEmail}.`);
+    } catch (err) {
+      if (err instanceof ApiError && err.retryAfterSeconds) {
+        setSignupCooldown(err.retryAfterSeconds);
+      }
+      setError(formatOtpError(err, 'Could not resend verification code.'));
+    } finally {
+      setResending(false);
+    }
+  };
+
+  const handleVerifySignupOtp = async (e: React.FormEvent) => {
     e.preventDefault();
     setError(null);
-    setResetUnavailable(false);
+    setNotice(null);
 
-    const value = resetIdentifier.trim();
-    if (!value) {
-      setError('Please enter your registered email or phone number.');
-      return;
-    }
-    const isEmail = value.includes('@');
-    if (isEmail && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(value)) {
-      setError('Please enter a valid email address.');
-      return;
-    }
-    if (!isEmail && value.replace(/\D/g, '').length < 10) {
-      setError('Please enter a valid 10-digit phone number.');
+    const cleanEmail = email.trim().toLowerCase();
+    const otp = sanitizeOtpInput(signupOtp);
+    if (otp.length !== 6) {
+      setError('Please enter the 6-digit verification code.');
       return;
     }
 
     setSubmitting(true);
     try {
-      await iqqaApi.forgotPassword(value);
-      setResetSent(true);
-    } catch (err) {
-      if (
-        err instanceof ApiError &&
-        (err.status === 404 || err.status === 405 || err.status === 501)
-      ) {
-        setResetUnavailable(true);
-      } else {
-        setError(
-          err instanceof ApiError
-            ? err.message
-            : 'Unable to send reset request. Please try again.',
-        );
+      const verifyRes = await iqqaApi.verifySignupOtp(cleanEmail, otp);
+      const verificationToken = verifyRes.data.verificationToken;
+      const regRes = await registerAccount({
+        name: name.trim(),
+        email: cleanEmail,
+        phone: phone.trim() || undefined,
+        password: regPassword,
+        verificationToken,
+      });
+      if (!regRes.ok) {
+        setError(regRes.message);
+        return;
       }
+      onSuccess?.();
+    } catch (err) {
+      setError(formatOtpError(err, 'The code is invalid or expired. Request a new code if needed.'));
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  /* -------------------- Forgot Password Email OTP Flow -------------------- */
+  const handleSendResetOtp = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setError(null);
+    setNotice(null);
+
+    const cleanEmail = resetEmail.trim().toLowerCase();
+    if (!EMAIL_REGEX.test(cleanEmail)) {
+      setError('Please enter a valid registered email address.');
+      return;
+    }
+
+    setSubmitting(true);
+    try {
+      await iqqaApi.requestOtp(cleanEmail, 'PASSWORD_RESET');
+      setResetEmail(cleanEmail);
+      setResetOtp('');
+      setResetToken('');
+      setForgotStep('otp');
+      setResetCooldown(OTP_COOLDOWN_SECONDS);
+      setNotice(`If an account exists for ${cleanEmail}, a 6-digit code has been sent.`);
+    } catch (err) {
+      if (err instanceof ApiError && err.retryAfterSeconds) {
+        setResetCooldown(err.retryAfterSeconds);
+      }
+      setError(formatOtpError(err, 'Unable to send OTP. Please try again.'));
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  const handleResendResetOtp = async () => {
+    const cleanEmail = resetEmail.trim().toLowerCase();
+    if (!cleanEmail || resetCooldown > 0 || resending) return;
+    setError(null);
+    setNotice(null);
+    setResending(true);
+    try {
+      await iqqaApi.requestOtp(cleanEmail, 'PASSWORD_RESET');
+      setResetCooldown(OTP_COOLDOWN_SECONDS);
+      setNotice(`If an account exists for ${cleanEmail}, a new 6-digit code has been sent.`);
+    } catch (err) {
+      if (err instanceof ApiError && err.retryAfterSeconds) {
+        setResetCooldown(err.retryAfterSeconds);
+      }
+      setError(formatOtpError(err, 'Could not resend OTP. Please try again.'));
+    } finally {
+      setResending(false);
+    }
+  };
+
+  const handleVerifyResetOtp = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setError(null);
+    setNotice(null);
+
+    const cleanEmail = resetEmail.trim().toLowerCase();
+    const otp = sanitizeOtpInput(resetOtp);
+    if (otp.length !== 6) {
+      setError('Please enter the 6-digit OTP code sent to your email.');
+      return;
+    }
+
+    setSubmitting(true);
+    try {
+      const verifyRes = await iqqaApi.verifyPasswordResetOtp(cleanEmail, otp);
+      setResetToken(verifyRes.data.resetToken);
+      setForgotStep('password');
+      setNotice('Code verified! Choose a new password below.');
+    } catch (err) {
+      setError(formatOtpError(err, 'The code is invalid or expired. Request a new code if needed.'));
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  const handleResetPasswordSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setError(null);
+    setNotice(null);
+
+    const pwdError = validateNewPassword(newPassword, confirmNewPassword);
+    if (pwdError) {
+      setError(pwdError);
+      return;
+    }
+
+    setSubmitting(true);
+    try {
+      await iqqaApi.resetPasswordWithOtp({
+        email: resetEmail.trim().toLowerCase(),
+        resetToken,
+        newPassword,
+      });
+      setIdentifier(resetEmail.trim().toLowerCase());
+      setLoginPassword('');
+      setResetToken('');
+      setResetOtp('');
+      setNewPassword('');
+      setConfirmNewPassword('');
+      setForgotStep('done');
+    } catch (err) {
+      if (err instanceof ApiError && err.code === 'INVALID_VERIFICATION_TOKEN') {
+        setResetToken('');
+        setResetOtp('');
+        setForgotStep('email');
+        setError('Your reset link expired. Please request a new OTP code.');
+        return;
+      }
+      setError(formatOtpError(err, 'Could not reset password. Please try again.'));
     } finally {
       setSubmitting(false);
     }
@@ -250,19 +497,35 @@ export const AuthFormCard: React.FC<AuthFormProps> = ({
     tab === 'login'
       ? 'Welcome back'
       : tab === 'register'
-        ? 'Create account'
+        ? registerStep === 'otp'
+          ? 'Verify your email'
+          : 'Create account'
         : tab === 'linkGoogle'
           ? 'Link Google account'
-          : 'Reset password';
+          : forgotStep === 'done'
+            ? 'Password updated'
+            : forgotStep === 'password'
+              ? 'Set new password'
+              : forgotStep === 'otp'
+                ? 'Enter OTP code'
+                : 'Reset password';
 
   const subtitle =
     tab === 'login'
       ? 'Sign in with your IQQA customer account'
       : tab === 'register'
-        ? 'Register to browse live stores & place orders'
+        ? registerStep === 'otp'
+          ? `Enter the 6-digit code sent to ${email.trim().toLowerCase()}`
+          : 'Register to place orders & track deliveries'
         : tab === 'linkGoogle'
           ? 'Confirm your existing password to link Google Sign-In'
-          : 'Enter your registered email or phone number';
+          : forgotStep === 'email'
+            ? 'Enter your registered email to receive a 6-digit OTP'
+            : forgotStep === 'otp'
+              ? `Enter the 6-digit code sent to ${resetEmail.trim().toLowerCase()}`
+              : forgotStep === 'password'
+                ? 'Create a strong new password (min 12 characters)'
+                : 'Sign in with your new password';
 
   return (
     <div className={standalone ? 'card auth-standalone-card' : ''}>
@@ -301,7 +564,7 @@ export const AuthFormCard: React.FC<AuthFormProps> = ({
       </div>
 
       {/* Same screen Login / Register toggle */}
-      {(tab === 'login' || tab === 'register') && (
+      {(tab === 'login' || (tab === 'register' && registerStep === 'details')) && (
         <div className="auth-tabs" role="tablist">
           <button
             type="button"
@@ -324,6 +587,7 @@ export const AuthFormCard: React.FC<AuthFormProps> = ({
         </div>
       )}
 
+      {/* ==================== LOGIN ==================== */}
       {tab === 'login' && (
         <form onSubmit={(e) => void handleLogin(e)} className="auth-form">
           <div className="form-group">
@@ -347,7 +611,9 @@ export const AuthFormCard: React.FC<AuthFormProps> = ({
                 type="button"
                 className="auth-forgot-link"
                 onClick={() => {
-                  setResetIdentifier(identifier);
+                  if (identifier.includes('@')) {
+                    setResetEmail(identifier.trim().toLowerCase());
+                  }
                   switchTab('forgot');
                 }}
               >
@@ -409,8 +675,9 @@ export const AuthFormCard: React.FC<AuthFormProps> = ({
         </form>
       )}
 
-      {tab === 'register' && (
-        <form onSubmit={(e) => void handleRegister(e)} className="auth-form">
+      {/* ==================== REGISTER (DETAILS) ==================== */}
+      {tab === 'register' && registerStep === 'details' && (
+        <form onSubmit={(e) => void handleRegisterDetails(e)} className="auth-form">
           <div className="form-group">
             <label className="form-label">Full Name</label>
             <div className="input-with-icon">
@@ -427,7 +694,7 @@ export const AuthFormCard: React.FC<AuthFormProps> = ({
 
           <div className="form-grid-2">
             <div className="form-group">
-              <label className="form-label">Email</label>
+              <label className="form-label">Email (verified via OTP)</label>
               <div className="input-with-icon">
                 <Mail size={16} />
                 <input
@@ -506,7 +773,13 @@ export const AuthFormCard: React.FC<AuthFormProps> = ({
             style={{ minHeight: 46 }}
             disabled={submitting || googleLoading}
           >
-            {submitting ? 'Creating account...' : 'Create Account'}
+            {submitting
+              ? email.trim()
+                ? 'Sending OTP...'
+                : 'Creating account...'
+              : email.trim()
+                ? 'Send Verification OTP'
+                : 'Create Account'}
           </button>
 
           <div className="auth-divider">
@@ -532,6 +805,79 @@ export const AuthFormCard: React.FC<AuthFormProps> = ({
         </form>
       )}
 
+      {/* ==================== REGISTER (EMAIL OTP VERIFY) ==================== */}
+      {tab === 'register' && registerStep === 'otp' && (
+        <form onSubmit={(e) => void handleVerifySignupOtp(e)} className="auth-form">
+          <button
+            type="button"
+            className="auth-back-link"
+            onClick={() => {
+              setRegisterStep('details');
+              setError(null);
+              setNotice(null);
+            }}
+          >
+            <ArrowLeft size={14} /> Edit details / change email
+          </button>
+
+          {notice && (
+            <div className="auth-info-box">
+              <span>{notice}</span>
+            </div>
+          )}
+
+          <div className="form-group">
+            <label className="form-label" htmlFor="signup-otp-input">
+              6-digit Email Verification Code
+            </label>
+            <input
+              id="signup-otp-input"
+              className="form-input auth-otp-input"
+              type="text"
+              inputMode="numeric"
+              autoComplete="one-time-code"
+              placeholder="000000"
+              maxLength={6}
+              value={signupOtp}
+              onChange={(e) => setSignupOtp(sanitizeOtpInput(e.target.value))}
+              required
+              autoFocus
+            />
+            <span className="auth-otp-hint">Code expires in 5 minutes.</span>
+          </div>
+
+          {error && <div className="form-error">{error}</div>}
+
+          <button
+            type="submit"
+            className="btn btn-primary btn-full"
+            style={{ minHeight: 46 }}
+            disabled={submitting || signupOtp.length !== 6}
+          >
+            <ShieldCheck size={16} />
+            {submitting ? 'Verifying & creating account...' : 'Verify & Create Account'}
+          </button>
+
+          <div className="auth-resend-row">
+            <span>Didn&apos;t receive the code?</span>
+            <button
+              type="button"
+              className="auth-resend-btn"
+              disabled={signupCooldown > 0 || resending}
+              onClick={() => void handleResendSignupOtp()}
+            >
+              <RefreshCw size={13} />
+              {resending
+                ? 'Sending...'
+                : signupCooldown > 0
+                  ? `Resend in ${signupCooldown}s`
+                  : 'Resend OTP'}
+            </button>
+          </div>
+        </form>
+      )}
+
+      {/* ==================== LINK GOOGLE ==================== */}
       {tab === 'linkGoogle' && (
         <form onSubmit={(e) => void handleLinkGoogleSubmit(e)} className="auth-form">
           <button
@@ -592,22 +938,218 @@ export const AuthFormCard: React.FC<AuthFormProps> = ({
         </form>
       )}
 
+      {/* ==================== FORGOT PASSWORD (EMAIL OTP) ==================== */}
       {tab === 'forgot' && (
         <div className="auth-form">
-          <button
-            type="button"
-            className="auth-back-link"
-            onClick={() => switchTab('login')}
-          >
-            <ArrowLeft size={14} /> Back to Login
-          </button>
+          {forgotStep !== 'done' && (
+            <>
+              <button
+                type="button"
+                className="auth-back-link"
+                onClick={() => switchTab('login')}
+              >
+                <ArrowLeft size={14} /> Back to Login
+              </button>
 
-          {resetSent ? (
+              <div className="auth-steps" aria-label="Password reset steps">
+                <span className={`auth-step ${forgotStep === 'email' ? 'active' : 'done'}`}>
+                  1. Email
+                </span>
+                <span className="auth-step-sep" />
+                <span
+                  className={`auth-step ${
+                    forgotStep === 'otp' ? 'active' : forgotStep === 'password' ? 'done' : ''
+                  }`}
+                >
+                  2. OTP
+                </span>
+                <span className="auth-step-sep" />
+                <span className={`auth-step ${forgotStep === 'password' ? 'active' : ''}`}>
+                  3. Password
+                </span>
+              </div>
+            </>
+          )}
+
+          {forgotStep === 'email' && (
+            <form onSubmit={(e) => void handleSendResetOtp(e)} className="auth-form">
+              <div className="form-group">
+                <label className="form-label" htmlFor="reset-email-input">
+                  Registered Email Address
+                </label>
+                <div className="input-with-icon">
+                  <KeyRound size={16} />
+                  <input
+                    id="reset-email-input"
+                    className="form-input"
+                    type="email"
+                    placeholder="you@example.com"
+                    value={resetEmail}
+                    onChange={(e) => setResetEmail(e.target.value)}
+                    required
+                    autoFocus
+                  />
+                </div>
+              </div>
+
+              {error && <div className="form-error">{error}</div>}
+
+              <button
+                type="submit"
+                className="btn btn-primary btn-full"
+                style={{ minHeight: 46 }}
+                disabled={submitting}
+              >
+                {submitting ? 'Sending OTP...' : 'Send 6-digit OTP'}
+              </button>
+            </form>
+          )}
+
+          {forgotStep === 'otp' && (
+            <form onSubmit={(e) => void handleVerifyResetOtp(e)} className="auth-form">
+              {notice && (
+                <div className="auth-info-box">
+                  <span>{notice}</span>
+                </div>
+              )}
+
+              <div className="form-group">
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
+                  <label className="form-label" htmlFor="reset-otp-input">
+                    6-digit OTP Code
+                  </label>
+                  <button
+                    type="button"
+                    className="auth-forgot-link"
+                    onClick={() => {
+                      setForgotStep('email');
+                      setError(null);
+                      setNotice(null);
+                    }}
+                  >
+                    Change email
+                  </button>
+                </div>
+                <input
+                  id="reset-otp-input"
+                  className="form-input auth-otp-input"
+                  type="text"
+                  inputMode="numeric"
+                  autoComplete="one-time-code"
+                  placeholder="000000"
+                  maxLength={6}
+                  value={resetOtp}
+                  onChange={(e) => setResetOtp(sanitizeOtpInput(e.target.value))}
+                  required
+                  autoFocus
+                />
+                <span className="auth-otp-hint">Code expires in 5 minutes. Check spam if needed.</span>
+              </div>
+
+              {error && <div className="form-error">{error}</div>}
+
+              <button
+                type="submit"
+                className="btn btn-primary btn-full"
+                style={{ minHeight: 46 }}
+                disabled={submitting || resetOtp.length !== 6}
+              >
+                {submitting ? 'Verifying code...' : 'Verify OTP'}
+              </button>
+
+              <div className="auth-resend-row">
+                <span>Didn&apos;t receive the code?</span>
+                <button
+                  type="button"
+                  className="auth-resend-btn"
+                  disabled={resetCooldown > 0 || resending}
+                  onClick={() => void handleResendResetOtp()}
+                >
+                  <RefreshCw size={13} />
+                  {resending
+                    ? 'Sending...'
+                    : resetCooldown > 0
+                      ? `Resend in ${resetCooldown}s`
+                      : 'Resend OTP'}
+                </button>
+              </div>
+            </form>
+          )}
+
+          {forgotStep === 'password' && (
+            <form onSubmit={(e) => void handleResetPasswordSubmit(e)} className="auth-form">
+              {notice && (
+                <div className="auth-info-box">
+                  <span>{notice}</span>
+                </div>
+              )}
+
+              <div className="form-group">
+                <label className="form-label" htmlFor="new-password-input">
+                  New Password (min 12 chars)
+                </label>
+                <div className="input-with-icon">
+                  <Lock size={16} />
+                  <input
+                    id="new-password-input"
+                    className="form-input"
+                    type={showPassword ? 'text' : 'password'}
+                    placeholder="Enter new password"
+                    minLength={12}
+                    value={newPassword}
+                    onChange={(e) => setNewPassword(e.target.value)}
+                    required
+                    autoFocus
+                  />
+                  <button
+                    type="button"
+                    className="input-eye-btn"
+                    onClick={() => setShowPassword((v) => !v)}
+                    aria-label={showPassword ? 'Hide password' : 'Show password'}
+                  >
+                    {showPassword ? <EyeOff size={16} /> : <Eye size={16} />}
+                  </button>
+                </div>
+              </div>
+
+              <div className="form-group">
+                <label className="form-label" htmlFor="confirm-new-password-input">
+                  Confirm New Password
+                </label>
+                <div className="input-with-icon">
+                  <Lock size={16} />
+                  <input
+                    id="confirm-new-password-input"
+                    className="form-input"
+                    type={showPassword ? 'text' : 'password'}
+                    placeholder="Re-enter new password"
+                    minLength={12}
+                    value={confirmNewPassword}
+                    onChange={(e) => setConfirmNewPassword(e.target.value)}
+                    required
+                  />
+                </div>
+              </div>
+
+              {error && <div className="form-error">{error}</div>}
+
+              <button
+                type="submit"
+                className="btn btn-primary btn-full"
+                style={{ minHeight: 46 }}
+                disabled={submitting}
+              >
+                {submitting ? 'Updating password...' : 'Reset Password'}
+              </button>
+            </form>
+          )}
+
+          {forgotStep === 'done' && (
             <div className="auth-status-box">
-              <CheckCircle2 size={28} color="#0a0a0a" />
-              <div style={{ fontSize: 15, fontWeight: 800 }}>Check your messages</div>
+              <CheckCircle2 size={30} color="#0a0a0a" />
+              <div style={{ fontSize: 16, fontWeight: 800 }}>Password reset successful</div>
               <p style={{ margin: 0, fontSize: 13, color: 'var(--secondary-text)', lineHeight: 1.5 }}>
-                If an IQQA account exists for <strong>{resetIdentifier.trim()}</strong>, password reset instructions have been sent.
+                Your password for <strong>{resetEmail.trim().toLowerCase()}</strong> has been updated and all previous sessions have been signed out.
               </p>
               <button
                 type="button"
@@ -618,59 +1160,12 @@ export const AuthFormCard: React.FC<AuthFormProps> = ({
                 Return to Login
               </button>
             </div>
-          ) : (
-            <form onSubmit={(e) => void handleForgotPassword(e)} className="auth-form">
-              <div className="form-group">
-                <label className="form-label">Registered Email or Phone</label>
-                <div className="input-with-icon">
-                  <KeyRound size={16} />
-                  <input
-                    className="form-input"
-                    placeholder="you@example.com or 9876543210"
-                    value={resetIdentifier}
-                    onChange={(e) => setResetIdentifier(e.target.value)}
-                    required
-                  />
-                </div>
-              </div>
-
-              {error && <div className="form-error">{error}</div>}
-
-              {resetUnavailable && (
-                <div className="auth-info-box">
-                  <strong>Online password reset coming soon</strong>
-                  <span>
-                    Please contact IQQA Support for help resetting your account password.
-                  </span>
-                  <button
-                    type="button"
-                    className="btn btn-outline btn-sm"
-                    style={{ alignSelf: 'flex-start', marginTop: 4 }}
-                    onClick={() => {
-                      onClose?.();
-                      navigate('/support');
-                    }}
-                  >
-                    Contact Support
-                  </button>
-                </div>
-              )}
-
-              <button
-                type="submit"
-                className="btn btn-primary btn-full"
-                style={{ minHeight: 46 }}
-                disabled={submitting}
-              >
-                {submitting ? 'Sending request...' : 'Send Reset Instructions'}
-              </button>
-            </form>
           )}
         </div>
       )}
 
       <div className="auth-local-note">
-        Secure sign-in • Fast checkout &amp; order tracking
+        Secure email OTP verification • Fast checkout &amp; order tracking
       </div>
     </div>
   );
