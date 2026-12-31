@@ -154,14 +154,14 @@ export const ProfilePage: React.FC = () => {
                   textAlign: 'left',
                 }}
               >
-                <Icon size={20} color="var(--brand-black)" />
-                <div style={{ flex: 1 }}>
+                <Icon size={20} color="var(--brand-black)" style={{ flexShrink: 0 }} />
+                <div style={{ flex: 1, minWidth: 0 }}>
                   <div style={{ fontSize: 14.5, fontWeight: 700 }}>{item.title}</div>
                   <div style={{ fontSize: 12, color: 'var(--secondary-text)' }}>
                     {item.sub}
                   </div>
                 </div>
-                <ChevronRight size={18} color="var(--secondary-text)" />
+                <ChevronRight size={18} color="var(--secondary-text)" style={{ flexShrink: 0 }} />
               </button>
             );
           })}

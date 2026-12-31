@@ -107,10 +107,10 @@ export const HomePage: React.FC = () => {
             <Lock size={26} />
           </div>
           <h2 style={{ margin: 0, fontSize: 19, fontWeight: 800 }}>
-            Login to view all live products
+            Sign in to shop fresh essentials
           </h2>
-          <p style={{ margin: 0, fontSize: 13.5, color: 'var(--secondary-text)', maxWidth: 460, lineHeight: 1.5 }}>
-            Your IQQA backend currently requires sign-in for <code>/catalog/taxonomy</code> and <code>/catalog/discover</code>. Login to browse and order now — or ask your backend team to allow public <code>GET</code> access on those two catalog endpoints for guest browsing.
+          <p style={{ margin: 0, fontSize: 13.5, color: 'var(--secondary-text)', maxWidth: 420, lineHeight: 1.5 }}>
+            Login or create an account to browse live store products, real-time prices, and fast delivery at your location.
           </p>
           <div style={{ display: 'flex', gap: 10, marginTop: 8, flexWrap: 'wrap', justifyContent: 'center' }}>
             <button

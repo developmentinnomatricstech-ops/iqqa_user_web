@@ -55,8 +55,6 @@ export const AuthFormCard: React.FC<AuthFormProps> = ({
   const [error, setError] = useState<string | null>(null);
   const [googleNotice, setGoogleNotice] = useState(false);
 
-  const googleClientId = import.meta.env.VITE_GOOGLE_CLIENT_ID?.trim() || '';
-
   useEffect(() => {
     setTab(initialTab);
     setError(null);
@@ -339,11 +337,9 @@ export const AuthFormCard: React.FC<AuthFormProps> = ({
 
           {googleNotice && (
             <div className="auth-info-box">
-              <strong>Google Sign-In not connected on backend yet</strong>
+              <strong>Google Sign-In coming soon</strong>
               <span>
-                {googleClientId
-                  ? 'Backend verification endpoint (POST /auth/google) is still pending. Please login with email or phone for now.'
-                  : 'Add POST /auth/google on the backend and set VITE_GOOGLE_CLIENT_ID in .env to enable Google Sign-In. Please login with email or phone for now.'}
+                Please continue with your email address or phone number for now.
               </span>
             </div>
           )}
@@ -489,11 +485,9 @@ export const AuthFormCard: React.FC<AuthFormProps> = ({
 
           {googleNotice && (
             <div className="auth-info-box">
-              <strong>Google Sign-In not connected on backend yet</strong>
+              <strong>Google Sign-In coming soon</strong>
               <span>
-                {googleClientId
-                  ? 'Backend verification endpoint (POST /auth/google) is still pending. Please register with email or phone for now.'
-                  : 'Add POST /auth/google on the backend and set VITE_GOOGLE_CLIENT_ID in .env to enable Google Sign-In. Please register with email or phone for now.'}
+                Please register using your email address or phone number for now.
               </span>
             </div>
           )}
@@ -553,9 +547,9 @@ export const AuthFormCard: React.FC<AuthFormProps> = ({
 
               {resetUnavailable && (
                 <div className="auth-info-box">
-                  <strong>Password reset endpoint not enabled yet</strong>
+                  <strong>Online password reset coming soon</strong>
                   <span>
-                    The current IQQA backend API doesn&apos;t include <code>POST /auth/forgot-password</code> yet. Please contact IQQA Support to reset your account password.
+                    Please contact IQQA Support for help resetting your account password.
                   </span>
                   <button
                     type="button"
@@ -585,7 +579,7 @@ export const AuthFormCard: React.FC<AuthFormProps> = ({
       )}
 
       <div className="auth-local-note">
-        Connected to the shared IQQA customer API (HttpOnly session cookie).
+        Secure sign-in • Fast checkout &amp; order tracking
       </div>
     </div>
   );

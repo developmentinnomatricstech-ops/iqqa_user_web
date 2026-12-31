@@ -35,7 +35,17 @@ const ScrollToTop: React.FC = () => {
 
 const AppShell: React.FC = () => {
   const [cartDrawerOpen, setCartDrawerOpen] = useState(false);
-  const { toastMessage } = useApp();
+  const { toastMessage, addressModalOpen, authModalOpen } = useApp();
+
+  // Lock background scroll while a modal or drawer is open (especially on mobile)
+  useEffect(() => {
+    const locked = cartDrawerOpen || addressModalOpen || authModalOpen;
+    const prev = document.body.style.overflow;
+    if (locked) document.body.style.overflow = 'hidden';
+    return () => {
+      document.body.style.overflow = prev;
+    };
+  }, [cartDrawerOpen, addressModalOpen, authModalOpen]);
 
   return (
     <div className="app-shell">

@@ -2913,7 +2913,7 @@ img {
     max-width: calc(100vw - 24px);
     white-space: normal;
     text-align: center;
-    bottom: calc(92px + env(safe-area-inset-bottom));
+    bottom: calc(140px + env(safe-area-inset-bottom));
   }
 }
 
