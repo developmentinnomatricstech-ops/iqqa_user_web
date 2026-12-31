@@ -27,7 +27,11 @@ import {
   mapTaxonomy,
   setAccessToken,
 } from '../services/api';
-import { signInWithGooglePopup, signOutFirebase } from '../services/firebase';
+import {
+  consumeGoogleRedirectResult,
+  signInWithGooglePopup,
+  signOutFirebase,
+} from '../services/firebase';
 
 const STORAGE_KEYS = {
   cart: 'iqqa_web_cart',
@@ -366,12 +370,52 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     [loadLiveCatalog],
   );
 
-  // Restore web session via HttpOnly refresh cookie on initial load.
+  // Restore web session via HttpOnly refresh cookie on initial load,
+  // and complete any pending Google redirect sign-in first.
   // If signed out, still attempt public catalog read so products appear if backend allows it.
   useEffect(() => {
     let cancelled = false;
     (async () => {
       try {
+        try {
+          const redirectRes = await consumeGoogleRedirectResult();
+          if (redirectRes && redirectRes.idToken && !cancelled) {
+            const session = await iqqaApi.googleSignIn(redirectRes.idToken);
+            if (cancelled) return;
+            const u = session.user;
+            setUser({
+              id: u.id,
+              name: u.name,
+              email: u.email ?? redirectRes.email,
+              phone: u.phone ?? '',
+              isGuest: false,
+            });
+            setIsBackendAuth(true);
+            setAuthModalOpen(false);
+            openAddressModal(true);
+            const firstName = u.name.split(' ')[0] || 'there';
+            showToast(`Welcome, ${firstName}! Please mark your delivery location.`);
+            await bootstrapBackendData();
+            return;
+          }
+        } catch (redirectErr) {
+          if (!cancelled) {
+            if (
+              redirectErr instanceof ApiError &&
+              redirectErr.status === 409 &&
+              redirectErr.code === 'GOOGLE_LINK_REQUIRED'
+            ) {
+              setAuthModalTab('login');
+              setAuthModalOpen(true);
+              showToast('Account already exists. Please sign in with your password to continue.');
+            } else if (redirectErr instanceof ApiError) {
+              showToast(redirectErr.message);
+            } else {
+              showToast('Google Sign-In redirect failed. Open in Chrome, Edge, or Safari and try again.');
+            }
+          }
+        }
+
         const refreshed = await iqqaApi.refresh();
         if (!refreshed || cancelled) {
           if (!cancelled) {
@@ -809,6 +853,9 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     try {
       if (!idToken) {
         const googleRes = await signInWithGooglePopup();
+        if (googleRes.redirected) {
+          return { ok: false, cancelled: true, message: '' };
+        }
         idToken = googleRes.idToken;
         googleEmail = googleRes.email;
       }
@@ -870,6 +917,17 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         return {
           ok: false,
           message: 'Popup was blocked by your browser. Please allow popups and try again.',
+        };
+      }
+      if (
+        fbCode === 'auth/environment-unsupported' ||
+        fbCode === 'auth/operation-not-supported-in-this-environment' ||
+        /window\.open\s+is\s+not\s+a\s+function/i.test(fbErr?.message ?? '')
+      ) {
+        return {
+          ok: false,
+          message:
+            'Google Sign-In cannot open a popup in this browser or preview pane. Please open this site in Chrome, Edge, or Safari and try again.',
         };
       }
       if (fbCode === 'auth/unauthorized-domain') {
