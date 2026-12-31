@@ -7,6 +7,7 @@ import {
   LogOut,
   MapPin,
   ReceiptText,
+  ShoppingBag,
   User,
 } from 'lucide-react';
 import { useApp } from '../context/AppContext';
@@ -14,7 +15,20 @@ import { ProductCard } from '../components/ProductCard';
 
 export const ProfilePage: React.FC = () => {
   const navigate = useNavigate();
-  const { user, updateUser, logoutDemo, openAuthModal, favorites, products } = useApp();
+  const {
+    user,
+    updateUser,
+    openLogoutModal,
+    openAuthModal,
+    favorites,
+    products,
+    orders,
+    totalItemCount,
+  } = useApp();
+
+  const activeOrdersCount = orders.filter((o) =>
+    ['placed', 'preparing', 'packed', 'outForDelivery'].includes(o.status),
+  ).length;
 
   const [editing, setEditing] = useState(false);
   const [name, setName] = useState(user.name);
@@ -59,9 +73,18 @@ export const ProfilePage: React.FC = () => {
             }}
           />
           <div className="profile-header-info">
-            <div style={{ fontSize: 19, fontWeight: 800 }}>{user.name}</div>
-            <div style={{ fontSize: 13, color: '#cbd5e1' }}>{user.phone}</div>
-            <div style={{ fontSize: 13, color: '#cbd5e1', wordBreak: 'break-word' }}>{user.email}</div>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+              <span style={{ fontSize: 19, fontWeight: 800 }}>{user.name}</span>
+              {!user.isGuest && (
+                <span className="profile-session-badge">Active session</span>
+              )}
+            </div>
+            {user.phone && <div style={{ fontSize: 13, color: '#cbd5e1' }}>{user.phone}</div>}
+            {user.email && (
+              <div style={{ fontSize: 13, color: '#cbd5e1', wordBreak: 'break-word' }}>
+                {user.email}
+              </div>
+            )}
           </div>
           <button
             type="button"
@@ -72,6 +95,41 @@ export const ProfilePage: React.FC = () => {
             }
           >
             {user.isGuest ? 'Login' : editing ? 'Cancel' : 'Edit Profile'}
+          </button>
+        </div>
+
+        {/* Compact Quick Account Stats */}
+        <div className="profile-stats-grid">
+          <button
+            type="button"
+            className="profile-stat-card"
+            onClick={() => navigate('/orders')}
+          >
+            <ReceiptText size={16} />
+            <span className="profile-stat-value">
+              {user.isGuest ? '—' : activeOrdersCount > 0 ? activeOrdersCount : orders.length}
+            </span>
+            <span className="profile-stat-label">
+              {activeOrdersCount > 0 ? 'Active Orders' : 'Orders'}
+            </span>
+          </button>
+          <button
+            type="button"
+            className="profile-stat-card"
+            onClick={() => setShowFavorites((v) => !v)}
+          >
+            <Heart size={16} />
+            <span className="profile-stat-value">{favProducts.length}</span>
+            <span className="profile-stat-label">Favorites</span>
+          </button>
+          <button
+            type="button"
+            className="profile-stat-card"
+            onClick={() => navigate('/cart')}
+          >
+            <ShoppingBag size={16} />
+            <span className="profile-stat-value">{totalItemCount}</span>
+            <span className="profile-stat-label">In Cart</span>
           </button>
         </div>
 
@@ -241,7 +299,7 @@ export const ProfilePage: React.FC = () => {
             <button
               type="button"
               className="btn btn-outline btn-full"
-              onClick={logoutDemo}
+              onClick={openLogoutModal}
             >
               <LogOut size={16} /> Logout
             </button>

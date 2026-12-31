@@ -6,6 +6,7 @@ import { FloatingBottomNav } from './components/FloatingBottomNav';
 import { CartDrawer } from './components/CartDrawer';
 import { AddressModal } from './components/AddressModal';
 import { AuthModal } from './components/AuthModal';
+import { LogoutConfirmModal } from './components/LogoutConfirmModal';
 import { SplashOverlay } from './components/SplashOverlay';
 import { SiteFooter } from './components/SiteFooter';
 
@@ -35,11 +36,11 @@ const ScrollToTop: React.FC = () => {
 
 const AppShell: React.FC = () => {
   const [cartDrawerOpen, setCartDrawerOpen] = useState(false);
-  const { toastMessage, addressModalOpen, authModalOpen } = useApp();
+  const { toastMessage, addressModalOpen, authModalOpen, logoutModalOpen } = useApp();
 
   // Lock background scroll while a modal or drawer is open (especially on mobile)
   useEffect(() => {
-    const locked = cartDrawerOpen || addressModalOpen || authModalOpen;
+    const locked = cartDrawerOpen || addressModalOpen || authModalOpen || logoutModalOpen;
     const prev = document.body.style.overflow;
     if (locked) document.body.style.overflow = 'hidden';
     return () => {
@@ -81,6 +82,7 @@ const AppShell: React.FC = () => {
       <CartDrawer open={cartDrawerOpen} onClose={() => setCartDrawerOpen(false)} />
       <AddressModal />
       <AuthModal />
+      <LogoutConfirmModal />
 
       {toastMessage && <div className="toast">{toastMessage}</div>}
     </div>

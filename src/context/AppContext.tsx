@@ -118,7 +118,7 @@ interface AppContextValue {
     email?: string;
   }>;
   registerAccount: (input: RegisterInput) => Promise<{ ok: boolean; message: string }>;
-  logoutDemo: () => Promise<void>;
+  logoutDemo: (opts?: { clearCart?: boolean }) => Promise<void>;
 
   // Cart (persisted in browser localStorage, live UUID items only)
   cart: CartItem[];
@@ -172,6 +172,9 @@ interface AppContextValue {
   authModalTab: 'login' | 'register';
   openAuthModal: (tab?: 'login' | 'register', opts?: { continueToCheckout?: boolean }) => void;
   closeAuthModal: () => void;
+  logoutModalOpen: boolean;
+  openLogoutModal: () => void;
+  closeLogoutModal: () => void;
   consumeCheckoutRedirect: () => boolean;
 }
 
@@ -231,6 +234,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const [addressModalStartAdding, setAddressModalStartAdding] = useState(false);
   const [authModalOpen, setAuthModalOpen] = useState(false);
   const [authModalTab, setAuthModalTab] = useState<'login' | 'register'>('login');
+  const [logoutModalOpen, setLogoutModalOpen] = useState(false);
   const [continueToCheckoutAfterAuth, setContinueToCheckoutAfterAuth] = useState<boolean>(() =>
     readSessionFlag(STORAGE_KEYS.checkoutIntent),
   );
@@ -1025,7 +1029,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     }
   };
 
-  const logoutDemo = async () => {
+  const logoutDemo = async (opts?: { clearCart?: boolean }) => {
     if (isBackendAuth) {
       try {
         await iqqaApi.logout();
@@ -1041,9 +1045,12 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     setContinueToCheckoutAfterAuth(false);
     setCatalogServiceable(null);
     setCatalogError(null);
+    if (opts?.clearCart) {
+      setCart([]);
+    }
     setUser(DEFAULT_USER);
     void loadLiveCatalog(activeCoords, false);
-    showToast('Signed out');
+    showToast(opts?.clearCart ? 'Signed out & cart cleared' : 'Signed out');
   };
 
   const openAuthModal = (
@@ -1058,6 +1065,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   };
 
   const closeAuthModal = () => setAuthModalOpen(false);
+  const openLogoutModal = () => setLogoutModalOpen(true);
+  const closeLogoutModal = () => setLogoutModalOpen(false);
 
   const consumeCheckoutRedirect = useCallback(() => {
     if (!continueToCheckoutAfterAuth) return false;
@@ -1126,6 +1135,9 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         authModalTab,
         openAuthModal,
         closeAuthModal,
+        logoutModalOpen,
+        openLogoutModal,
+        closeLogoutModal,
         consumeCheckoutRedirect,
       }}
     >
