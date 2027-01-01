@@ -1,7 +1,9 @@
 import {
   Address,
+  AvailableCoupon,
   CategoryModel,
   CategorySectionModel,
+  DynamicBanner,
   OrderModel,
   OrderRefund,
   OrderStatus,
@@ -356,10 +358,58 @@ export interface BackendCheckoutSettings {
   onlineEnabled: boolean;
 }
 
+export interface BackendBanner {
+  id: string;
+  name: string;
+  subtitle: string;
+  imageUrl: string;
+  target: string;
+  sortOrder: number;
+  isActive: boolean;
+}
+
+export interface BackendCouponRaw {
+  id?: string;
+  code: string;
+  name?: string;
+  title?: string;
+  description?: string | null;
+  discountType?: string;
+  amount?: number;
+  discountValue?: number;
+  minOrderAmount?: number | null;
+  minOrder?: number | null;
+  minCartValue?: number | null;
+  minSubtotal?: number | null;
+  maxDiscount?: number | null;
+  maxDiscountAmount?: number | null;
+  expiresAt?: string | null;
+  validUntil?: string | null;
+  endDate?: string | null;
+  usageLimit?: number | null;
+  perUserLimit?: number | null;
+}
+
+export interface BackendCouponValidationResponse {
+  data: {
+    coupon: {
+      code: string;
+      name: string;
+      discountType: string;
+      amount: number;
+    };
+    subtotalPaise: number;
+    couponDiscountPaise: number;
+    discountedSubtotalPaise: number;
+  };
+}
+
 export interface BackendQuoteResponse {
   data: {
     subtotalPaise: number;
     discountPaise: number;
+    couponCode?: string | null;
+    couponDiscountPaise?: number;
     deliveryFeePaise: number;
     totalPaise: number;
     totalSavingsPaise: number;
@@ -391,6 +441,8 @@ export interface BackendOrder {
   paymentStatus: string;
   subtotalPaise: number;
   discountPaise: number;
+  couponCode?: string | null;
+  couponDiscountPaise?: number;
   deliveryFeePaise: number;
   totalPaise: number;
   address: BackendAddressSnapshot;
@@ -657,6 +709,37 @@ export const iqqaApi = {
       query: { ...params },
     }),
 
+  getBanners: () =>
+    apiRequest<{ data: BackendBanner[] }>('/catalog/banners', {
+      auth: false,
+      retryOn401: false,
+    }),
+
+  getCoupons: () =>
+    apiRequest<{ data: BackendCouponRaw[] }>('/catalog/coupons', {
+      auth: false,
+      retryOn401: false,
+    }),
+
+  validateCoupon: (input: {
+    couponCode: string;
+    items: BackendCartLine[];
+    address?: { latitude: number; longitude: number; pinCode: string } | null;
+  }) => {
+    const body: Record<string, unknown> = {
+      couponCode: input.couponCode.trim().toUpperCase(),
+      items: input.items,
+    };
+    if (input.address) {
+      body.address = input.address;
+    }
+    return apiRequest<BackendCouponValidationResponse>('/cart/coupon/validate', {
+      method: 'POST',
+      auth: true,
+      body,
+    });
+  },
+
   getSellerServiceability: (sellerId: string, latitude: number, longitude: number) =>
     apiRequest<BackendSellerServiceabilityResponse>(
       `/sellers/${sellerId}/serviceability`,
@@ -682,12 +765,20 @@ export const iqqaApi = {
       auth: true,
     }),
 
-  getCheckoutQuote: (address: BackendAddressSnapshot, items: BackendCartLine[]) =>
-    apiRequest<BackendQuoteResponse>('/checkout/quote', {
+  getCheckoutQuote: (
+    address: BackendAddressSnapshot,
+    items: BackendCartLine[],
+    couponCode?: string,
+  ) => {
+    const body: Record<string, unknown> = { address, items };
+    const cleanCode = couponCode?.trim().toUpperCase();
+    if (cleanCode) body.couponCode = cleanCode;
+    return apiRequest<BackendQuoteResponse>('/checkout/quote', {
       method: 'POST',
       auth: true,
-      body: { address, items },
-    }),
+      body,
+    });
+  },
 
   placeCodOrder: (input: {
     requestId: string;
@@ -700,15 +791,21 @@ export const iqqaApi = {
       pricePaise: number;
       mrpPaise?: number;
     }[];
-  }) =>
-    apiRequest<{ data: BackendOrder }>('/orders', {
+    couponCode?: string;
+  }) => {
+    const { couponCode, ...rest } = input;
+    const body: Record<string, unknown> = {
+      ...rest,
+      paymentMethod: 'COD',
+    };
+    const cleanCode = couponCode?.trim().toUpperCase();
+    if (cleanCode) body.couponCode = cleanCode;
+    return apiRequest<{ data: BackendOrder }>('/orders', {
       method: 'POST',
       auth: true,
-      body: {
-        ...input,
-        paymentMethod: 'COD',
-      },
-    }),
+      body,
+    });
+  },
 
   // Razorpay Payments
   initiateRazorpayPayment: (input: {
@@ -722,15 +819,21 @@ export const iqqaApi = {
       pricePaise: number;
       mrpPaise?: number;
     }[];
-  }) =>
-    apiRequest<BackendPaymentViewResponse>('/checkout/payment', {
+    couponCode?: string;
+  }) => {
+    const { couponCode, ...rest } = input;
+    const body: Record<string, unknown> = {
+      ...rest,
+      paymentMethod: 'RAZORPAY',
+    };
+    const cleanCode = couponCode?.trim().toUpperCase();
+    if (cleanCode) body.couponCode = cleanCode;
+    return apiRequest<BackendPaymentViewResponse>('/checkout/payment', {
       method: 'POST',
       auth: true,
-      body: {
-        ...input,
-        paymentMethod: 'RAZORPAY',
-      },
-    }),
+      body,
+    });
+  },
 
   recoverRazorpayPayment: (requestId: string) =>
     apiRequest<BackendPaymentViewResponse>('/checkout/payment', {
@@ -912,6 +1015,38 @@ function mapPaymentStatus(raw: string): OrderModel['paymentStatus'] {
   return 'PENDING';
 }
 
+export function mapBanner(raw: BackendBanner): DynamicBanner {
+  return {
+    id: raw.id,
+    name: raw.name ?? '',
+    subtitle: raw.subtitle ?? '',
+    imageUrl: raw.imageUrl ?? '',
+    target: (raw.target ?? '').trim(),
+    sortOrder: raw.sortOrder ?? 0,
+    isActive: raw.isActive !== false,
+  };
+}
+
+export function mapCoupon(raw: BackendCouponRaw): AvailableCoupon {
+  const minRaw =
+    raw.minOrderAmount ?? raw.minOrder ?? raw.minCartValue ?? raw.minSubtotal ?? undefined;
+  const maxRaw = raw.maxDiscountAmount ?? raw.maxDiscount ?? undefined;
+  const expRaw = raw.expiresAt ?? raw.validUntil ?? raw.endDate ?? undefined;
+  return {
+    id: raw.id,
+    code: String(raw.code || '').trim().toUpperCase(),
+    name: raw.name || raw.title || raw.code,
+    description: raw.description ?? undefined,
+    discountType: String(raw.discountType || 'Fixed'),
+    amount: Number(raw.amount ?? raw.discountValue ?? 0),
+    minOrderAmount: typeof minRaw === 'number' && minRaw > 0 ? minRaw : undefined,
+    maxDiscountAmount: typeof maxRaw === 'number' && maxRaw > 0 ? maxRaw : undefined,
+    expiresAt: expRaw || undefined,
+    usageLimit: typeof raw.usageLimit === 'number' ? raw.usageLimit : undefined,
+    perUserLimit: typeof raw.perUserLimit === 'number' ? raw.perUserLimit : undefined,
+  };
+}
+
 export function mapBackendOrder(
   o: BackendOrder,
   extra?: { canRetry?: boolean; expiresAt?: string | null },
@@ -951,7 +1086,8 @@ export function mapBackendOrder(
     items,
     subtotal: paiseToRupees(o.subtotalPaise),
     productDiscount: paiseToRupees(o.discountPaise),
-    couponDiscount: 0,
+    couponCode: o.couponCode ?? undefined,
+    couponDiscount: paiseToRupees(o.couponDiscountPaise ?? 0),
     deliveryCharge: paiseToRupees(o.deliveryFeePaise),
     finalTotal: paiseToRupees(o.totalPaise),
     paymentMethod:

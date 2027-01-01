@@ -14,6 +14,7 @@ import {
 import { useApp } from '../context/AppContext';
 import { formatCurrency, formatFullAddress } from '../utils/formatters';
 import { loadRazorpayScript } from '../utils/razorpay';
+import { CouponSection } from '../components/CouponSection';
 import { DeliveryLocationMap } from '../components/DeliveryLocationMap';
 import {
   ApiError,
@@ -39,6 +40,8 @@ export const CheckoutPage: React.FC = () => {
     productDiscount,
     deliveryFee,
     finalTotal,
+    appliedCoupon,
+    removeCoupon,
     selectedAddress,
     setAddressModalOpen,
     openAuthModal,
@@ -137,7 +140,11 @@ export const CheckoutPage: React.FC = () => {
         return;
       }
 
-      const quoteRes = await iqqaApi.getCheckoutQuote(addressSnapshot, cartLines);
+      const quoteRes = await iqqaApi.getCheckoutQuote(
+        addressSnapshot,
+        cartLines,
+        appliedCoupon?.code,
+      );
       setLiveQuote(quoteRes.data);
       setCodEnabled(quoteRes.data.codEnabled);
       setOnlineEnabled(quoteRes.data.onlineEnabled);
@@ -149,7 +156,7 @@ export const CheckoutPage: React.FC = () => {
     } finally {
       setQuoteLoading(false);
     }
-  }, [needsLogin, addressSnapshot, cartLines, cart]);
+  }, [needsLogin, addressSnapshot, cartLines, cart, appliedCoupon?.code]);
 
   useEffect(() => {
     void loadLiveQuote();
@@ -192,7 +199,7 @@ export const CheckoutPage: React.FC = () => {
 
   useEffect(() => {
     requestIdRef.current = generateUuid();
-  }, [cartLines, addressSnapshot?.line, addressSnapshot?.pinCode, paymentId]);
+  }, [cartLines, addressSnapshot?.line, addressSnapshot?.pinCode, paymentId, appliedCoupon?.code]);
 
   if (cart.length === 0) {
     return (
@@ -209,6 +216,12 @@ export const CheckoutPage: React.FC = () => {
 
   const displaySubtotal = liveQuote ? paiseToRupees(liveQuote.subtotalPaise) : subtotal;
   const displayDiscount = liveQuote ? paiseToRupees(liveQuote.discountPaise) : productDiscount;
+  const displayCouponDiscount = liveQuote
+    ? paiseToRupees(liveQuote.couponDiscountPaise ?? 0)
+    : appliedCoupon
+      ? paiseToRupees(appliedCoupon.couponDiscountPaise)
+      : 0;
+  const displayCouponCode = liveQuote?.couponCode ?? appliedCoupon?.code ?? null;
   const displayDelivery = liveQuote ? paiseToRupees(liveQuote.deliveryFeePaise) : deliveryFee;
   const displayTotal = liveQuote ? paiseToRupees(liveQuote.totalPaise) : finalTotal;
 
@@ -257,9 +270,11 @@ export const CheckoutPage: React.FC = () => {
           items: cartLines,
           expectedTotalPaise: liveQuote.totalPaise,
           quotedItems,
+          couponCode: appliedCoupon?.code,
         });
         const mapped = mapBackendOrder(res.data);
         upsertBackendOrder(mapped);
+        removeCoupon();
         clearCart();
         setPlacing(false);
         navigate(`/order-success/${mapped.id}`, { replace: true });
@@ -272,6 +287,7 @@ export const CheckoutPage: React.FC = () => {
         items: cartLines,
         expectedTotalPaise: liveQuote.totalPaise,
         quotedItems,
+        couponCode: appliedCoupon?.code,
       });
       sessionStorage.setItem(PENDING_REQ_KEY, reqId);
 
@@ -336,6 +352,7 @@ export const CheckoutPage: React.FC = () => {
             verifiedOrder.paymentId = response.razorpay_payment_id;
             upsertBackendOrder(verifiedOrder);
             sessionStorage.removeItem(PENDING_REQ_KEY);
+            removeCoupon();
             clearCart();
             setPlacing(false);
             navigate(`/order-success/${verifiedOrder.id}`, { replace: true });
@@ -544,6 +561,8 @@ export const CheckoutPage: React.FC = () => {
               )}
             </div>
 
+            <CouponSection mode="cart" />
+
             <div className="card card-padded">
               <div
                 style={{
@@ -652,6 +671,14 @@ export const CheckoutPage: React.FC = () => {
                 <div style={{ display: 'flex', justifyContent: 'space-between', color: '#0a0a0a' }}>
                   <span>You saved (MRP discount)</span>
                   <span>− {formatCurrency(displayDiscount)}</span>
+                </div>
+              )}
+              {displayCouponDiscount > 0 && (
+                <div style={{ display: 'flex', justifyContent: 'space-between', color: '#0a0a0a', fontWeight: 700 }}>
+                  <span>
+                    {displayCouponCode ? `Coupon (${displayCouponCode})` : 'Coupon discount'}
+                  </span>
+                  <span>− {formatCurrency(displayCouponDiscount)}</span>
                 </div>
               )}
               <div style={{ display: 'flex', justifyContent: 'space-between' }}>

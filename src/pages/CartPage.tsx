@@ -3,6 +3,7 @@ import { useNavigate } from 'react-router-dom';
 import { ArrowLeft, ChevronRight, ShoppingBag, Trash2, Truck } from 'lucide-react';
 import { useApp } from '../context/AppContext';
 import { formatCurrency, formatShortAddress } from '../utils/formatters';
+import { CouponSection } from '../components/CouponSection';
 import { QuantitySelector } from '../components/QuantitySelector';
 
 export const CartPage: React.FC = () => {
@@ -14,6 +15,7 @@ export const CartPage: React.FC = () => {
     totalItemCount,
     subtotal,
     productDiscount,
+    appliedCoupon,
     incrementItem,
     decrementItem,
     removeItem,
@@ -181,6 +183,8 @@ export const CartPage: React.FC = () => {
               </div>
             </div>
 
+            <CouponSection mode="cart" />
+
             <div className="card card-padded">
               <div style={{ fontSize: 15, fontWeight: 800, marginBottom: 12 }}>
                 Bill Details
@@ -196,6 +200,12 @@ export const CartPage: React.FC = () => {
                     <span>− {formatCurrency(productDiscount)}</span>
                   </div>
                 )}
+                {appliedCoupon && appliedCoupon.couponDiscountPaise > 0 && (
+                  <div style={{ display: 'flex', justifyContent: 'space-between', color: '#0a0a0a', fontWeight: 700 }}>
+                    <span>Coupon ({appliedCoupon.code})</span>
+                    <span>− {formatCurrency(appliedCoupon.couponDiscountPaise / 100)}</span>
+                  </div>
+                )}
                 <div style={{ display: 'flex', justifyContent: 'space-between' }}>
                   <span style={{ color: 'var(--secondary-text)' }}>Delivery fee</span>
                   <span style={{ color: 'var(--secondary-text)', fontSize: 12.5 }}>
@@ -205,7 +215,13 @@ export const CartPage: React.FC = () => {
                 <hr className="divider" style={{ marginBlock: 6 }} />
                 <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 17, fontWeight: 800 }}>
                   <span>Subtotal</span>
-                  <span>{formatCurrency(subtotal)}</span>
+                  <span>
+                    {formatCurrency(
+                      appliedCoupon
+                        ? appliedCoupon.discountedSubtotalPaise / 100
+                        : subtotal,
+                    )}
+                  </span>
                 </div>
               </div>
 
@@ -222,7 +238,13 @@ export const CartPage: React.FC = () => {
                 }}
               >
                 <div style={{ textAlign: 'left' }}>
-                  <div style={{ fontSize: 15, fontWeight: 800 }}>{formatCurrency(subtotal)}</div>
+                  <div style={{ fontSize: 15, fontWeight: 800 }}>
+                    {formatCurrency(
+                      appliedCoupon
+                        ? appliedCoupon.discountedSubtotalPaise / 100
+                        : subtotal,
+                    )}
+                  </div>
                   <div style={{ fontSize: 10, opacity: 0.88 }}>+ DELIVERY AT CHECKOUT</div>
                 </div>
                 <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4, fontSize: 15, fontWeight: 700 }}>

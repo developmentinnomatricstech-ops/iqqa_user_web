@@ -10,9 +10,12 @@ import React, {
 import { DEFAULT_ADDRESSES, FREE_DELIVERY_CONFIG } from '../data/catalog';
 import {
   Address,
+  AppliedCoupon,
+  AvailableCoupon,
   CartItem,
   CategoryModel,
   CategorySectionModel,
+  DynamicBanner,
   OrderModel,
   Product,
   ProductVariant,
@@ -24,6 +27,8 @@ import {
   iqqaApi,
   isUuid,
   mapBackendOrder,
+  mapBanner,
+  mapCoupon,
   mapListingToProduct,
   mapTaxonomy,
   setAccessToken,
@@ -97,6 +102,11 @@ interface AppContextValue {
   categories: CategoryModel[];
   categorySections: CategorySectionModel[];
   products: Product[];
+  banners: DynamicBanner[];
+  bannersLoading: boolean;
+  coupons: AvailableCoupon[];
+  couponsLoading: boolean;
+  refreshCoupons: () => Promise<void>;
   refreshCatalog: () => Promise<void>;
   refreshOrders: () => Promise<void>;
 
@@ -137,6 +147,13 @@ interface AppContextValue {
   removeItem: (productId: string, variantId: string) => void;
   clearCart: () => void;
   getProductQuantity: (productId: string, variantId?: string) => number;
+
+  // Coupons (in-memory only, validated strictly by backend)
+  appliedCoupon: AppliedCoupon | null;
+  couponLoading: boolean;
+  couponError: string | null;
+  applyCoupon: (code: string) => Promise<{ ok: boolean; message: string }>;
+  removeCoupon: () => void;
 
   // Addresses
   addresses: Address[];
@@ -201,6 +218,14 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const [categories, setCategories] = useState<CategoryModel[]>([]);
   const [categorySections, setCategorySections] = useState<CategorySectionModel[]>([]);
   const [products, setProducts] = useState<Product[]>([]);
+  const [banners, setBanners] = useState<DynamicBanner[]>([]);
+  const [bannersLoading, setBannersLoading] = useState(true);
+  const [coupons, setCoupons] = useState<AvailableCoupon[]>([]);
+  const [couponsLoading, setCouponsLoading] = useState(true);
+  const [appliedCoupon, setAppliedCoupon] = useState<AppliedCoupon | null>(null);
+  const [couponLoading, setCouponLoading] = useState(false);
+  const [couponError, setCouponError] = useState<string | null>(null);
+  const couponReqSeqRef = useRef(0);
 
   // Guards prevent slow mount refresh()/catalog calls from overwriting a newer login/logout
   const authEpochRef = useRef(0);
@@ -517,6 +542,198 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     void loadLiveCatalog(activeCoords, isBackendAuth);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [activeCoords.latitude, activeCoords.longitude, authReady]);
+
+  const loadBanners = useCallback(async () => {
+    setBannersLoading(true);
+    try {
+      const res = await iqqaApi.getBanners();
+      const raw = Array.isArray(res.data) ? res.data : [];
+      // Preserve exact backend order; only include active banners
+      setBanners(raw.map(mapBanner).filter((b) => b.isActive));
+    } catch {
+      setBanners([]);
+    } finally {
+      setBannersLoading(false);
+    }
+  }, []);
+
+  const refreshCoupons = useCallback(async () => {
+    setCouponsLoading(true);
+    try {
+      const res = await iqqaApi.getCoupons();
+      const raw = Array.isArray(res.data) ? res.data : [];
+      setCoupons(raw.map(mapCoupon).filter((c) => Boolean(c.code)));
+    } catch {
+      setCoupons([]);
+    } finally {
+      setCouponsLoading(false);
+    }
+  }, []);
+
+  // Load dynamic homepage banners and available coupons on mount (public, guest + auth)
+  useEffect(() => {
+    void loadBanners();
+    void refreshCoupons();
+  }, [loadBanners, refreshCoupons]);
+
+  const removeCoupon = useCallback(() => {
+    couponReqSeqRef.current += 1;
+    setAppliedCoupon(null);
+    setCouponError(null);
+  }, []);
+
+  const applyCoupon = useCallback(
+    async (rawCode: string): Promise<{ ok: boolean; message: string }> => {
+      const code = rawCode.trim().toUpperCase();
+      if (!code) {
+        const msg = 'Please enter a coupon code.';
+        setCouponError(msg);
+        return { ok: false, message: msg };
+      }
+      if (!isBackendAuth || user.isGuest) {
+        const msg = 'Please log in to apply a coupon.';
+        setCouponError(msg);
+        openAuthModal('login');
+        return { ok: false, message: msg };
+      }
+      if (cart.length === 0) {
+        const msg = 'Add items to your cart before applying a coupon.';
+        setCouponError(msg);
+        return { ok: false, message: msg };
+      }
+
+      const reqSeq = ++couponReqSeqRef.current;
+      setCouponLoading(true);
+      setCouponError(null);
+      try {
+        const items = cart.map((item) => ({
+          productId: item.productId,
+          storeId: item.storeId,
+          variantId: item.variantId,
+          quantity: item.quantity,
+        }));
+        const address =
+          selectedAddress && selectedAddress.pincode.replace(/\D/g, '').length === 6
+            ? {
+                latitude: selectedAddress.latitude ?? DEFAULT_COORDS.latitude,
+                longitude: selectedAddress.longitude ?? DEFAULT_COORDS.longitude,
+                pinCode: selectedAddress.pincode.replace(/\D/g, '').slice(0, 6),
+              }
+            : null;
+        const res = await iqqaApi.validateCoupon({
+          couponCode: code,
+          items,
+          address,
+        });
+        if (reqSeq !== couponReqSeqRef.current) {
+          return { ok: false, message: '' };
+        }
+        const d = res.data;
+        setAppliedCoupon({
+          code: d.coupon.code,
+          name: d.coupon.name,
+          discountType: d.coupon.discountType,
+          amount: d.coupon.amount,
+          subtotalPaise: d.subtotalPaise,
+          couponDiscountPaise: d.couponDiscountPaise,
+          discountedSubtotalPaise: d.discountedSubtotalPaise,
+        });
+        setCouponError(null);
+        showToast(`Coupon ${d.coupon.code} applied!`);
+        return { ok: true, message: `Coupon ${d.coupon.code} applied.` };
+      } catch (err) {
+        if (reqSeq !== couponReqSeqRef.current) {
+          return { ok: false, message: '' };
+        }
+        setAppliedCoupon(null);
+        const msg =
+          err instanceof ApiError
+            ? err.message
+            : 'Could not validate coupon. Please try again.';
+        setCouponError(msg);
+        return { ok: false, message: msg };
+      } finally {
+        if (reqSeq === couponReqSeqRef.current) {
+          setCouponLoading(false);
+        }
+      }
+    },
+    [cart, isBackendAuth, selectedAddress, showToast, user.isGuest],
+  );
+
+  // Clear applied coupon if cart empties or user logs out; re-validate when cart lines change
+  const cartSignature = useMemo(
+    () =>
+      cart
+        .map((i) => `${i.storeId}:${i.variantId}:${i.quantity}`)
+        .sort()
+        .join('|'),
+    [cart],
+  );
+  const lastValidatedCartSigRef = useRef<string>('');
+  useEffect(() => {
+    if (!appliedCoupon) {
+      lastValidatedCartSigRef.current = cartSignature;
+      return;
+    }
+    if (cart.length === 0 || !isBackendAuth || user.isGuest) {
+      setAppliedCoupon(null);
+      setCouponError(null);
+      lastValidatedCartSigRef.current = cartSignature;
+      return;
+    }
+    if (lastValidatedCartSigRef.current === cartSignature) return;
+    lastValidatedCartSigRef.current = cartSignature;
+
+    const reqSeq = ++couponReqSeqRef.current;
+    const code = appliedCoupon.code;
+    setCouponLoading(true);
+    const items = cart.map((item) => ({
+      productId: item.productId,
+      storeId: item.storeId,
+      variantId: item.variantId,
+      quantity: item.quantity,
+    }));
+    const address =
+      selectedAddress && selectedAddress.pincode.replace(/\D/g, '').length === 6
+        ? {
+            latitude: selectedAddress.latitude ?? DEFAULT_COORDS.latitude,
+            longitude: selectedAddress.longitude ?? DEFAULT_COORDS.longitude,
+            pinCode: selectedAddress.pincode.replace(/\D/g, '').slice(0, 6),
+          }
+        : null;
+    iqqaApi
+      .validateCoupon({ couponCode: code, items, address })
+      .then((res) => {
+        if (reqSeq !== couponReqSeqRef.current) return;
+        const d = res.data;
+        setAppliedCoupon({
+          code: d.coupon.code,
+          name: d.coupon.name,
+          discountType: d.coupon.discountType,
+          amount: d.coupon.amount,
+          subtotalPaise: d.subtotalPaise,
+          couponDiscountPaise: d.couponDiscountPaise,
+          discountedSubtotalPaise: d.discountedSubtotalPaise,
+        });
+        setCouponError(null);
+      })
+      .catch((err) => {
+        if (reqSeq !== couponReqSeqRef.current) return;
+        setAppliedCoupon(null);
+        const msg =
+          err instanceof ApiError
+            ? err.message
+            : `Coupon ${code} is no longer eligible for this cart.`;
+        setCouponError(msg);
+      })
+      .finally(() => {
+        if (reqSeq === couponReqSeqRef.current) {
+          setCouponLoading(false);
+        }
+      });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [cartSignature, isBackendAuth, user.isGuest]);
 
   const totalItemCount = useMemo(
     () => cart.reduce((sum, item) => sum + item.quantity, 0),
@@ -1059,6 +1276,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     setContinueToCheckoutAfterAuth(false);
     setCatalogServiceable(null);
     setCatalogError(null);
+    removeCoupon();
     if (opts?.clearCart) {
       setCart([]);
     }
@@ -1100,6 +1318,11 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         categories,
         categorySections,
         products,
+        banners,
+        bannersLoading,
+        coupons,
+        couponsLoading,
+        refreshCoupons,
         refreshCatalog: () => loadLiveCatalog(activeCoords),
         refreshOrders,
         user,
@@ -1123,6 +1346,11 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         removeItem,
         clearCart,
         getProductQuantity,
+        appliedCoupon,
+        couponLoading,
+        couponError,
+        applyCoupon,
+        removeCoupon,
         addresses,
         selectedAddress,
         selectAddress,

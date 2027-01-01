@@ -1,8 +1,8 @@
 import React from 'react';
 import { useNavigate } from 'react-router-dom';
 import { ArrowRight, ChevronRight, Lock } from 'lucide-react';
-import { PROMO_BANNERS } from '../data/catalog';
 import { useApp } from '../context/AppContext';
+import { DynamicBannerCarousel } from '../components/DynamicBannerCarousel';
 import { ProductShelf } from '../components/ProductShelf';
 
 export const HomePage: React.FC = () => {
@@ -10,6 +10,8 @@ export const HomePage: React.FC = () => {
   const {
     categories,
     products,
+    banners,
+    bannersLoading,
     catalogLoading,
     catalogError,
     catalogRequiresAuth,
@@ -72,35 +74,8 @@ export const HomePage: React.FC = () => {
         </div>
       </section>
 
-      {/* 3-Card Promo Strip */}
-      <section className="promo-triple-grid">
-        {PROMO_BANNERS.map((banner) => (
-          <div
-            key={banner.id}
-            className={`promo-triple-card ${banner.accentColor ?? 'theme-fresh'}`}
-            onClick={() => (canBrowse ? navigate('/deals') : openAuthModal('login'))}
-            role="button"
-            tabIndex={0}
-            onKeyDown={(e) =>
-              e.key === 'Enter' && (canBrowse ? navigate('/deals') : openAuthModal('login'))
-            }
-          >
-            <div className="promo-triple-content">
-              {banner.badgeText && (
-                <span className="promo-triple-badge">{banner.badgeText}</span>
-              )}
-              <h3 className="promo-triple-title">{banner.title}</h3>
-              <p className="promo-triple-sub">{banner.subtitle}</p>
-              <span className="promo-triple-btn">
-                {canBrowse ? 'Order Now' : 'Login'} <ArrowRight size={12} />
-              </span>
-            </div>
-            <div className="promo-triple-media">
-              <img src={banner.image} alt={banner.title} />
-            </div>
-          </div>
-        ))}
-      </section>
+      {/* Dynamic Promotional Banners from Backend */}
+      <DynamicBannerCarousel banners={banners} loading={bannersLoading} />
 
       {/* Show honest auth notice only if backend returns 401 for anonymous catalog reads */}
       {!isBackendAuth && catalogRequiresAuth ? (

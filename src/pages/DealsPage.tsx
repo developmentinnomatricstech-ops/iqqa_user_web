@@ -1,15 +1,20 @@
 import React, { useMemo, useState } from 'react';
-import { useNavigate } from 'react-router-dom';
 import { Tag } from 'lucide-react';
-import { PROMO_BANNERS } from '../data/catalog';
 import { useApp } from '../context/AppContext';
-import { BannerCarousel } from '../components/BannerCarousel';
+import { DynamicBannerCarousel } from '../components/DynamicBannerCarousel';
+import { CouponSection } from '../components/CouponSection';
 import { ProductCard } from '../components/ProductCard';
 import { getDiscountPercentage } from '../utils/formatters';
 
 export const DealsPage: React.FC = () => {
-  const navigate = useNavigate();
-  const { isBackendAuth, catalogRequiresAuth, openAuthModal, products } = useApp();
+  const {
+    isBackendAuth,
+    catalogRequiresAuth,
+    openAuthModal,
+    products,
+    banners,
+    bannersLoading,
+  } = useApp();
   const [minDiscount, setMinDiscount] = useState<number>(0);
 
   const dealProducts = useMemo(() => {
@@ -49,12 +54,11 @@ export const DealsPage: React.FC = () => {
         </div>
       </div>
 
-      <BannerCarousel
-        banners={PROMO_BANNERS}
-        onBannerTap={(b) =>
-          navigate(b.categoryId ? `/categories/${b.categoryId}` : '/deals')
-        }
-      />
+      <DynamicBannerCarousel banners={banners} loading={bannersLoading} />
+
+      <div style={{ marginTop: 18 }}>
+        <CouponSection mode="offers" />
+      </div>
 
       <div className="chips-row" style={{ marginTop: 22, marginBottom: 16 }}>
         {[

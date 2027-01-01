@@ -309,7 +309,9 @@ export const OrderDetailsPage: React.FC = () => {
               )}
               {order.couponDiscount > 0 && (
                 <div style={{ display: 'flex', justifyContent: 'space-between', color: 'var(--blinkit-green)' }}>
-                  <span>Coupon ({order.couponCode})</span>
+                  <span>
+                    {order.couponCode ? `Coupon (${order.couponCode})` : 'Coupon discount'}
+                  </span>
                   <span>− {formatCurrency(order.couponDiscount)}</span>
                 </div>
               )}

@@ -175,6 +175,40 @@ export interface Coupon {
   maxDiscount?: number;
 }
 
+export interface AppliedCoupon {
+  code: string;
+  name: string;
+  discountType: string;
+  amount: number;
+  subtotalPaise: number;
+  couponDiscountPaise: number;
+  discountedSubtotalPaise: number;
+}
+
+export interface DynamicBanner {
+  id: string;
+  name: string;
+  subtitle: string;
+  imageUrl: string;
+  target: string;
+  sortOrder: number;
+  isActive: boolean;
+}
+
+export interface AvailableCoupon {
+  id?: string;
+  code: string;
+  name: string;
+  description?: string;
+  discountType: string;
+  amount: number;
+  minOrderAmount?: number;
+  maxDiscountAmount?: number;
+  expiresAt?: string;
+  usageLimit?: number;
+  perUserLimit?: number;
+}
+
 export interface UserProfile {
   id: string;
   name: string;
