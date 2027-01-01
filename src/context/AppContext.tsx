@@ -118,7 +118,7 @@ interface AppContextValue {
     idToken?: string;
     email?: string;
   }>;
-  registerAccount: (input: RegisterInput) => Promise<{ ok: boolean; message: string }>;
+  registerAccount: (input: RegisterInput) => Promise<{ ok: boolean; message: string; code?: string }>;
   logoutDemo: (opts?: { clearCart?: boolean }) => Promise<void>;
 
   // Cart (persisted in browser localStorage, live UUID items only)
@@ -856,11 +856,11 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     if (name.length < 2) {
       return { ok: false, message: 'Please enter your full name.' };
     }
-    if (!email && !phone) {
-      return { ok: false, message: 'Please enter at least an email or phone number.' };
-    }
-    if (email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+    if (!email || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
       return { ok: false, message: 'Please enter a valid email address.' };
+    }
+    if (!input.verificationToken) {
+      return { ok: false, message: 'Please verify your email with the 6-digit OTP first.' };
     }
     if (phone && phone.replace(/\D/g, '').length < 10) {
       return { ok: false, message: 'Please enter a valid 10-digit phone number.' };
@@ -901,7 +901,11 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         err instanceof ApiError
           ? err.message
           : 'Registration failed. Please check your details and try again.';
-      return { ok: false, message: msg };
+      return {
+        ok: false,
+        message: msg,
+        code: err instanceof ApiError ? err.code : undefined,
+      };
     }
   };
 

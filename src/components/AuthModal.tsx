@@ -107,6 +107,9 @@ export const AuthFormCard: React.FC<AuthFormProps> = ({
   const [registerStep, setRegisterStep] = useState<RegisterStep>('details');
   const [signupOtp, setSignupOtp] = useState('');
   const [signupCooldown, setSignupCooldown] = useState(0);
+  const [signupVerificationToken, setSignupVerificationToken] = useState('');
+  const [verifiedSignupEmail, setVerifiedSignupEmail] = useState('');
+  const [otpTargetEmail, setOtpTargetEmail] = useState('');
 
   // Forgot password Email OTP flow
   const [forgotStep, setForgotStep] = useState<ForgotStep>('email');
@@ -135,6 +138,9 @@ export const AuthFormCard: React.FC<AuthFormProps> = ({
     setNotice(null);
     setRegisterStep('details');
     setSignupOtp('');
+    setSignupVerificationToken('');
+    setVerifiedSignupEmail('');
+    setOtpTargetEmail('');
     setForgotStep('email');
     setResetOtp('');
     setResetToken('');
@@ -169,6 +175,9 @@ export const AuthFormCard: React.FC<AuthFormProps> = ({
     if (next !== 'register') {
       setRegisterStep('details');
       setSignupOtp('');
+      setSignupVerificationToken('');
+      setVerifiedSignupEmail('');
+      setOtpTargetEmail('');
     }
     if (next !== 'forgot') {
       setForgotStep('email');
@@ -267,11 +276,11 @@ export const AuthFormCard: React.FC<AuthFormProps> = ({
       setError('Please enter your full name.');
       return;
     }
-    if (!cleanEmail && !cleanPhone) {
-      setError('Please enter at least an email or phone number.');
+    if (!cleanEmail) {
+      setError('Please enter your email address to receive a verification code.');
       return;
     }
-    if (cleanEmail && !EMAIL_REGEX.test(cleanEmail)) {
+    if (!EMAIL_REGEX.test(cleanEmail)) {
       setError('Please enter a valid email address.');
       return;
     }
@@ -285,19 +294,28 @@ export const AuthFormCard: React.FC<AuthFormProps> = ({
       return;
     }
 
-    // Phone-only registration bypasses email OTP
-    if (!cleanEmail) {
+    // If email was already verified and hasn't changed, complete registration directly
+    if (signupVerificationToken && verifiedSignupEmail === cleanEmail) {
       setSubmitting(true);
       try {
         const res = await registerAccount({
           name: cleanName,
-          phone: cleanPhone,
+          email: cleanEmail,
+          phone: cleanPhone || undefined,
           password: regPassword,
+          verificationToken: signupVerificationToken,
         });
         if (!res.ok) {
+          if (res.code === 'INVALID_VERIFICATION_TOKEN') {
+            setSignupVerificationToken('');
+            setVerifiedSignupEmail('');
+          }
           setError(res.message);
           return;
         }
+        setSignupVerificationToken('');
+        setVerifiedSignupEmail('');
+        setOtpTargetEmail('');
         onSuccess?.();
       } finally {
         setSubmitting(false);
@@ -310,6 +328,9 @@ export const AuthFormCard: React.FC<AuthFormProps> = ({
     try {
       await iqqaApi.requestOtp(cleanEmail, 'SIGNUP');
       setSignupOtp('');
+      setSignupVerificationToken('');
+      setVerifiedSignupEmail('');
+      setOtpTargetEmail(cleanEmail);
       setRegisterStep('otp');
       setSignupCooldown(OTP_COOLDOWN_SECONDS);
       setNotice(`We sent a 6-digit verification code to ${cleanEmail}.`);
@@ -359,6 +380,8 @@ export const AuthFormCard: React.FC<AuthFormProps> = ({
     try {
       const verifyRes = await iqqaApi.verifySignupOtp(cleanEmail, otp);
       const verificationToken = verifyRes.data.verificationToken;
+      setSignupVerificationToken(verificationToken);
+      setVerifiedSignupEmail(cleanEmail);
       const regRes = await registerAccount({
         name: name.trim(),
         email: cleanEmail,
@@ -367,9 +390,16 @@ export const AuthFormCard: React.FC<AuthFormProps> = ({
         verificationToken,
       });
       if (!regRes.ok) {
+        if (regRes.code === 'INVALID_VERIFICATION_TOKEN') {
+          setSignupVerificationToken('');
+          setVerifiedSignupEmail('');
+        }
         setError(regRes.message);
         return;
       }
+      setSignupVerificationToken('');
+      setVerifiedSignupEmail('');
+      setOtpTargetEmail('');
       onSuccess?.();
     } catch (err) {
       setError(formatOtpError(err, 'The code is invalid or expired. Request a new code if needed.'));
@@ -694,21 +724,43 @@ export const AuthFormCard: React.FC<AuthFormProps> = ({
 
           <div className="form-grid-2">
             <div className="form-group">
-              <label className="form-label">Email (verified via OTP)</label>
+              <label className="form-label">Email</label>
               <div className="input-with-icon">
                 <Mail size={16} />
                 <input
                   className="form-input"
                   type="email"
                   placeholder="you@example.com"
+                  required
                   value={email}
-                  onChange={(e) => setEmail(e.target.value)}
+                  onChange={(e) => {
+                    const next = e.target.value;
+                    const normalized = next.trim().toLowerCase();
+                    setEmail(next);
+                    // Invalidate any previous OTP/verification if the email changes
+                    if (verifiedSignupEmail && normalized !== verifiedSignupEmail) {
+                      setSignupVerificationToken('');
+                      setVerifiedSignupEmail('');
+                    }
+                    if (otpTargetEmail && normalized !== otpTargetEmail) {
+                      setSignupOtp('');
+                      setOtpTargetEmail('');
+                    }
+                  }}
                 />
               </div>
+              {signupVerificationToken &&
+              verifiedSignupEmail === email.trim().toLowerCase() ? (
+                <span className="auth-otp-hint" style={{ color: '#0a0a0a', fontWeight: 600 }}>
+                  Email verified
+                </span>
+              ) : (
+                <span className="auth-otp-hint">Verified with a 6-digit OTP</span>
+              )}
             </div>
 
             <div className="form-group">
-              <label className="form-label">Phone (optional if email)</label>
+              <label className="form-label">Phone (optional)</label>
               <div className="input-with-icon">
                 <Phone size={16} />
                 <input
@@ -774,12 +826,14 @@ export const AuthFormCard: React.FC<AuthFormProps> = ({
             disabled={submitting || googleLoading}
           >
             {submitting
-              ? email.trim()
-                ? 'Sending OTP...'
-                : 'Creating account...'
-              : email.trim()
-                ? 'Send Verification OTP'
-                : 'Create Account'}
+              ? signupVerificationToken &&
+                verifiedSignupEmail === email.trim().toLowerCase()
+                ? 'Creating account...'
+                : 'Sending OTP...'
+              : signupVerificationToken &&
+                  verifiedSignupEmail === email.trim().toLowerCase()
+                ? 'Create Account'
+                : 'Send Verification OTP'}
           </button>
 
           <div className="auth-divider">
